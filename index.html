@@ -754,7 +754,7 @@
             }
             const tab = reportTabs.find(t => t.id === activeTabId);
             if (tab) {
-                document.getElementById('reportContent').innerHTML = '<div id="reportBody">' + tab.html + '</div>';
+                document.getElementById('reportContent').innerHTML = '<div id="reportBody">' + tabReportHTML(tab) + '</div>';
                 showManifestForTab(tab);
             } else {
                 activeTabId = null;
@@ -775,6 +775,7 @@
                     passengers: passengers,
                     rawManifest: rawManifest,
                     html: html,
+                    htmlVer: HTML_VER,
                     timestamp: Date.now()
                 });
                 activeTabId = id;
@@ -785,6 +786,7 @@
                 existingActive.passengers = passengers;
                 existingActive.rawManifest = rawManifest;
                 existingActive.html = html;
+                existingActive.htmlVer = HTML_VER;
                 existingActive.timestamp = Date.now();
             }
             pendingNewTab = false;
@@ -817,7 +819,7 @@
             if (!tab) return;
             saveManifestDraft(); // keep whatever is in the box for the tab we are leaving
             activeTabId = tabId;
-            document.getElementById('reportContent').innerHTML = '<div id="reportBody">' + tab.html + '</div>';
+            document.getElementById('reportContent').innerHTML = '<div id="reportBody">' + tabReportHTML(tab) + '</div>';
             showManifestForTab(tab);
             saveTabsToStorage();
             renderTabsBar();
@@ -845,7 +847,7 @@
                 if (reportTabs.length > 0) {
                     const nextTab = reportTabs[reportTabs.length - 1];
                     activeTabId = nextTab.id;
-                    document.getElementById('reportContent').innerHTML = '<div id="reportBody">' + nextTab.html + '</div>';
+                    document.getElementById('reportContent').innerHTML = '<div id="reportBody">' + tabReportHTML(nextTab) + '</div>';
                     showManifestForTab(nextTab);
                 } else {
                     activeTabId = null;
@@ -883,8 +885,14 @@
             if (copyToastTimer) clearTimeout(copyToastTimer);
             copyToastTimer = setTimeout(function() { t.classList.remove('show'); }, 1800);
         }
-        function copyText(text, okMsg) {
-            const done = function() { showCopyToast(okMsg || '✓ Copied'); };
+        const COPY_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+        function flashCopyBtn(btn) {
+            if (!btn) return;
+            btn.classList.add('copy-ok');
+            setTimeout(function() { btn.classList.remove('copy-ok'); }, 1800);
+        }
+        function copyText(text, okMsg, btn) {
+            const done = function() { showCopyToast(okMsg || '✓ Copied'); flashCopyBtn(btn); };
             const fallback = function() {
                 try {
                     const ta = document.createElement('textarea');
@@ -897,7 +905,7 @@
                     ta.setSelectionRange(0, text.length);
                     const ok = document.execCommand('copy');
                     document.body.removeChild(ta);
-                    showCopyToast(ok ? (okMsg || '✓ Copied') : '⚠️ Copy failed');
+                    if (ok) done(); else showCopyToast('⚠️ Copy failed');
                 } catch (e) { showCopyToast('⚠️ Copy failed'); }
             };
             if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
@@ -952,19 +960,46 @@
             const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(m[2], 10) - 1];
             return mon ? (parseInt(m[1], 10) + ' ' + mon) : dob;
         }
-        function showBirthdayInfo(id) {
-            const tab = reportTabs.find(t => t.id === activeTabId);
-            const p = tab ? tab.passengers.find(pp => pp.id === id) : null;
-            if (!p) return;
+        function showBirthdayInfoData(name, dob, seat) {
             document.getElementById('mealInfoBody').innerHTML =
                 '<div class="meal-info-header">🎂 BIRTHDAY</div>' +
-                '<div class="meal-info-name">' + escHtml(p.fullName || p.name) + '</div>' +
-                '<div class="meal-info-header" style="font-size:24px;margin-top:6px;">' + escHtml(formatDobDayMonth(p.dob)) + '</div>' +
-                '<div class="meal-info-desc">' + (p.seat ? 'Seat ' + escHtml(p.seat) : 'No seat assigned') + '</div>';
+                '<div class="meal-info-name">' + escHtml(name) + '</div>' +
+                '<div class="meal-info-header" style="font-size:24px;margin-top:6px;">' + (dob ? escHtml(formatDobDayMonth(dob)) : 'Date not available') + '</div>' +
+                '<div class="meal-info-desc">' + (seat ? 'Seat ' + escHtml(seat) : 'No seat assigned') + '</div>';
             document.getElementById('mealInfoOverlay').style.display = 'flex';
         }
-        function bdayIconHTML(id) {
-            return '<span class="bday-icon" onclick="event.stopPropagation(); showBirthdayInfo(\'' + id + '\')">🎂</span>';
+        function bdayIconHTML(p) {
+            return '<span class="bday-icon" role="button" data-name="' + escHtml(p.fullName || p.name) + '" data-dob="' + escHtml(p.dob || '') + '" data-seat="' + escHtml(p.seat || '') + '">🎂</span>';
+        }
+        document.addEventListener('click', function(e) {
+            const el = e.target && e.target.closest ? e.target.closest('.bday-icon') : null;
+            if (!el) return;
+            e.stopPropagation();
+            showBirthdayInfoData(el.getAttribute('data-name'), el.getAttribute('data-dob'), el.getAttribute('data-seat'));
+        }, true);
+
+        // Reports saved before v4.0.9 hold plain 🎂 text. Upgrade the stored HTML so the icon is tappable.
+        const HTML_VER = 2;
+        function tabReportHTML(tab) {
+            if (!tab || !tab.html) return tab ? (tab.html || '') : '';
+            if (tab.htmlVer === HTML_VER) return tab.html;
+            let out = tab.html;
+            if (out.indexOf('🎂') !== -1 && Array.isArray(tab.passengers)) {
+                const used = new Set();
+                out = out.replace(/<tr>(?:(?!<\/tr>)[\s\S])*?<\/tr>/g, function(row) {
+                    if (row.indexOf('🎂') === -1 || row.indexOf('bday-icon') !== -1) return row;
+                    const tds = row.match(/<td[^>]*>[\s\S]*?<\/td>/g) || [];
+                    if (tds.length < 4) return row;
+                    const nm = tds[tds.length - 3].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').trim();
+                    const p = tab.passengers.find(function(pp) { return pp.hasBirthday && !used.has(pp.id) && String(pp.name || '').trim() === nm; });
+                    if (!p) return row;
+                    used.add(p.id);
+                    return row.replace('🎂', bdayIconHTML(p));
+                });
+            }
+            tab.html = out;
+            tab.htmlVer = HTML_VER;
+            return out;
         }
 
         // =================== EDIT PAX FIELDS (title / tier / meal / remove seat) ===================
@@ -1487,33 +1522,35 @@
             const listHTML = items.length === 0
                 ? '<div class="lookup-empty">No passengers found.</div>'
                 : items.map(function(it, idx) {
+                    let extra = '';
+                    if (category === 'seat') extra = '<span class="category-list-tag">' + escHtml(it.tag) + '</span>';
+                    else if (category === 'remarks') extra = '<div class="category-list-remark">' + escHtml(it.tag) + '</div>';
                     return '<div class="category-list-row" onclick="closeCategoryList(); openPassengerCardById(\'' + it.id + '\');">' +
-                           '<span class="category-list-seat">' + it.seat + '</span>' +
-                           '<span class="category-list-name">' + it.name + '</span>' +
-                           '<span class="category-list-tag">' + it.tag + '</span>' +
-                           '<button type="button" class="copy-pax-btn" aria-label="Copy seat and name" onclick="event.stopPropagation(); copyCategoryItem(' + idx + ')">📋</button>' +
+                           '<span class="category-list-seat">' + escHtml(it.seat) + '</span>' +
+                           '<div class="category-list-main"><span class="category-list-name">' + escHtml(it.name) + '</span>' + extra + '</div>' +
+                           '<button type="button" class="copy-icon-btn" title="Copy seat and name" aria-label="Copy seat and name" onclick="event.stopPropagation(); copyCategoryItem(' + idx + ', this)">' + COPY_ICON_SVG + '</button>' +
                            '</div>';
                 }).join('');
-            
+
             document.getElementById('categoryListBody').innerHTML =
-                '<div class="category-list-head"><div class="lookup-hint" style="margin:0;"><strong>' + title + '</strong></div>' +
-                (items.length ? '<button type="button" class="copy-all-btn" onclick="copyCategoryAll()">📋 Copy all</button>' : '') + '</div>' +
+                '<div class="category-list-head"><strong class="category-list-title">' + escHtml(title) + '</strong>' +
+                (items.length ? '<button type="button" class="copy-icon-btn" title="Copy all (' + items.length + ')" aria-label="Copy all" onclick="copyCategoryAll(this)">' + COPY_ICON_SVG + '</button>' : '') + '</div>' +
                 '<div class="category-list">' + listHTML + '</div>';
-            
+
             document.getElementById('categoryListOverlay').style.display = 'flex';
         }
-        
+
         let categoryListItems = [];
         function paxCopyLine(it) {
             return (it.seat && it.seat !== '—' ? it.seat : 'NO SEAT') + '  ' + (it.name || '');
         }
-        function copyCategoryItem(idx) {
+        function copyCategoryItem(idx, btn) {
             const it = categoryListItems[idx];
-            if (it) copyText(paxCopyLine(it), '✓ Copied ' + (it.seat || ''));
+            if (it) copyText(paxCopyLine(it), '✓ Copied ' + (it.seat || ''), btn);
         }
-        function copyCategoryAll() {
+        function copyCategoryAll(btn) {
             if (!categoryListItems.length) return;
-            copyText(categoryListItems.map(paxCopyLine).join('\n'), '✓ Copied ' + categoryListItems.length + ' pax');
+            copyText(categoryListItems.map(paxCopyLine).join('\n'), '✓ Copied ' + categoryListItems.length + ' pax', btn);
         }
 
         function closeCategoryList() {
@@ -2781,7 +2818,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                 // Generate clickable meal codes (invisible styling) and wrap in <strong> to match original table bold look
                 let mealHtml = renderMealCodes(p.meal);
                 if (mealHtml) mealHtml = '<strong>' + mealHtml + '</strong>';
-                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(p.id);
+                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(p);
                 let remarkIndicator = '';
                 if (p.remark === 'UPG') remarkIndicator = '<span class="upgrade-indicator">↑</span>';
                 else if (p.remark === 'DNG') remarkIndicator = '<span class="downgrade-indicator">↓</span>';
@@ -2808,7 +2845,7 @@ yesterday.setDate(yesterday.getDate() - 1);
             passengers.forEach(p => {
                 let mealHtml = renderMealCodes(p.meal);
                 if (mealHtml) mealHtml = '<strong>' + mealHtml + '</strong>';
-                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(p.id);
+                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(p);
                 html += '<tr>';
                 html += '<td class="editable-seat-cell" ontouchstart="seatCellPressStart(\'' + p.id + '\')" ontouchend="seatCellPressEnd()" ontouchmove="seatCellPressEnd()" onmousedown="seatCellPressStart(\'' + p.id + '\')" onmouseup="seatCellPressEnd()" onmouseleave="seatCellPressEnd()" oncontextmenu="return false;" style="border: 1px dashed #999; background: #fffacd;">&nbsp;</td>';
                 html += '<td>' + p.title + '</td><td>' + p.name + '</td><td><strong>' + p.tier + '</strong></td><td>' + mealHtml + '</td>';
@@ -2922,7 +2959,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                                 if (passenger) {
                                     // Seat chart – meal codes are plain text (not bold) to match original seat chart style
                                     let mealHtml = renderMealCodes(passenger.meal);
-                                    if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger.id);
+                                    if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger);
                                     const tierIcon = passenger.tier === 'PLAT' ? '❤️ ' : (passenger.tier === 'EMER' ? '🔴 ' : '');
                                     if (isBusinessZone) {
                                         const businessName = truncateNameForBusinessClass(passenger.name);
@@ -2966,7 +3003,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                             html += '<td class="' + cellClass + ' ' + tierClass + '">';
                             if (passenger) {
                                 let mealHtml = renderMealCodes(passenger.meal);
-                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger.id);
+                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger);
                                 const tierIcon = passenger.tier === 'PLAT' ? '❤️ ' : (passenger.tier === 'EMER' ? '🔴 ' : '');
                                 if (isBusinessZone) {
                                     const businessName = truncateNameForBusinessClass(passenger.name);
@@ -3011,7 +3048,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                             html += '<td class="' + cellClass + ' ' + tierClass + '">';
                             if (passenger) {
                                 let mealHtml = renderMealCodes(passenger.meal);
-                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger.id);
+                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger);
                                 const tierIcon = passenger.tier === 'PLAT' ? '❤️ ' : (passenger.tier === 'EMER' ? '🔴 ' : '');
                                 if (isBusinessZone) {
                                     const businessName = truncateNameForBusinessClass(passenger.name);
