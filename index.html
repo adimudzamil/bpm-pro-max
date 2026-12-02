@@ -36,7 +36,7 @@
                     <span class="toggle-slider"></span>
                 </label>
                 <label class="help-toggle-label version-glow" for="toggleVersion">
-                    <span id="versionLabel">🔴</span> 9 Updates 18/10/26
+                    <span id="versionLabel">🔴</span> 5 Updates 03/12/26
                 </label>
             </div>
             
@@ -680,6 +680,10 @@
                 const op = list.shift();
                 PAX_EDIT_FIELDS.forEach(function(f) { if (op[f] !== undefined) np[f] = op[f]; });
                 if (op.originalSeat !== undefined) np.seat = op.seat; // keep the moved seat
+                if (Array.isArray(op.editedFields) && op.editedFields.length) { // keep typed title / tier / meal
+                    np.editedFields = op.editedFields.slice();
+                    op.editedFields.forEach(function(f) { if (op[f] !== undefined) np[f] = op[f]; });
+                }
             });
             return newList;
         }
@@ -860,6 +864,143 @@
         let lookupState = { phase: 'row', digits: [], letter: null, passengerId: null, editingPassengerId: null, seatEditDigits: [], seatEditLetter: null, cameFromCard: false, flashMessage: null };
         const LOOKUP_SEAT_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K'];
         
+
+        // =================== HELPERS: copy, escape, toast ===================
+        function escHtml(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        let copyToastTimer = null;
+        function showCopyToast(msg) {
+            let t = document.getElementById('bpmCopyToast');
+            if (!t) {
+                t = document.createElement('div');
+                t.id = 'bpmCopyToast';
+                t.className = 'bpm-copy-toast no-print';
+                document.body.appendChild(t);
+            }
+            t.textContent = msg;
+            t.classList.add('show');
+            if (copyToastTimer) clearTimeout(copyToastTimer);
+            copyToastTimer = setTimeout(function() { t.classList.remove('show'); }, 1800);
+        }
+        function copyText(text, okMsg) {
+            const done = function() { showCopyToast(okMsg || '✓ Copied'); };
+            const fallback = function() {
+                try {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.setAttribute('readonly', '');
+                    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;';
+                    document.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    ta.setSelectionRange(0, text.length);
+                    const ok = document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    showCopyToast(ok ? (okMsg || '✓ Copied') : '⚠️ Copy failed');
+                } catch (e) { showCopyToast('⚠️ Copy failed'); }
+            };
+            if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+            else fallback();
+        }
+
+        // =================== NAME SEARCH (seat keypad) ===================
+        let lookupNameQuery = '';
+        function getNameMatches(q) {
+            const tab = reportTabs.find(t => t.id === activeTabId);
+            if (!tab) return [];
+            const tokens = String(q || '').toUpperCase().split(/\s+/).filter(Boolean);
+            if (!tokens.length || tokens.join('').length < 2) return null; // too short to search
+            return (tab.passengers || []).filter(function(p) {
+                const hay = ((p.title || '') + ' ' + (p.fullName || p.name || '')).toUpperCase();
+                return tokens.every(function(tk) { return hay.indexOf(tk) !== -1; });
+            });
+        }
+        function renderNameResultsHTML() {
+            const matches = getNameMatches(lookupNameQuery);
+            if (matches === null) return '';
+            if (!matches.length) return '<div class="lookup-empty" style="padding:8px 0;">No name found</div>';
+            matches.sort(function(a, b) {
+                if (!a.seat) return 1;
+                if (!b.seat) return -1;
+                return a.seat.localeCompare(b.seat);
+            });
+            const shown = matches.slice(0, 40);
+            return '<div class="category-list name-results">' + shown.map(function(p) {
+                return '<div class="category-list-row" onclick="openPassengerCardById(\'' + p.id + '\')">' +
+                    '<span class="category-list-seat">' + escHtml(p.seat || '—') + '</span>' +
+                    '<span class="category-list-name">' + escHtml(p.fullName || p.name) + '</span>' +
+                    (p.tier ? '<span class="category-list-tag">' + escHtml(p.tier) + '</span>' : '') +
+                    '</div>';
+            }).join('') + '</div>' + (matches.length > shown.length ? '<div class="lookup-hint">' + matches.length + ' matches, showing first ' + shown.length + '. Type more letters.</div>' : '');
+        }
+        function lookupNameInput(el) {
+            lookupNameQuery = el.value;
+            const box = document.getElementById('lookupNameResults');
+            if (box) box.innerHTML = renderNameResultsHTML();
+        }
+        function nameSearchHTML() {
+            return '<div class="lookup-name-search">' +
+                '<input id="lookupNameInput" type="text" class="lookup-name-input" placeholder="🔎 Or search by name…" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="' + escHtml(lookupNameQuery) + '" oninput="lookupNameInput(this)">' +
+                '<div id="lookupNameResults">' + renderNameResultsHTML() + '</div></div>';
+        }
+
+        // =================== BIRTHDAY INFO ===================
+        function formatDobDayMonth(dob) {
+            const m = String(dob || '').match(/^(\d{1,2})\/(\d{1,2})$/);
+            if (!m) return dob || '—';
+            const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(m[2], 10) - 1];
+            return mon ? (parseInt(m[1], 10) + ' ' + mon) : dob;
+        }
+        function showBirthdayInfo(id) {
+            const tab = reportTabs.find(t => t.id === activeTabId);
+            const p = tab ? tab.passengers.find(pp => pp.id === id) : null;
+            if (!p) return;
+            document.getElementById('mealInfoBody').innerHTML =
+                '<div class="meal-info-header">🎂 BIRTHDAY</div>' +
+                '<div class="meal-info-name">' + escHtml(p.fullName || p.name) + '</div>' +
+                '<div class="meal-info-header" style="font-size:24px;margin-top:6px;">' + escHtml(formatDobDayMonth(p.dob)) + '</div>' +
+                '<div class="meal-info-desc">' + (p.seat ? 'Seat ' + escHtml(p.seat) : 'No seat assigned') + '</div>';
+            document.getElementById('mealInfoOverlay').style.display = 'flex';
+        }
+        function bdayIconHTML(id) {
+            return '<span class="bday-icon" onclick="event.stopPropagation(); showBirthdayInfo(\'' + id + '\')">🎂</span>';
+        }
+
+        // =================== EDIT PAX FIELDS (title / tier / meal / remove seat) ===================
+        function editPaxField(passengerId, field, el) {
+            const tab = reportTabs.find(t => t.id === activeTabId);
+            if (!tab) return;
+            const p = tab.passengers.find(pp => pp.id === passengerId);
+            if (!p) return;
+            let v = String(el.value || '');
+            if (field === 'title') v = v.trim().toUpperCase();
+            else if (field === 'meal') v = v.toUpperCase().split(/[\s,]+/).filter(Boolean).join(',');
+            else if (field === 'tier') v = v.trim().toUpperCase();
+            if ((p[field] || '') === v) { if (field !== 'tier') el.value = v; return; }
+            p[field] = v;
+            if (field !== 'tier') el.value = v;
+            if (!Array.isArray(p.editedFields)) p.editedFields = [];
+            if (p.editedFields.indexOf(field) === -1) p.editedFields.push(field);
+            saveTabsToStorage();
+            rerenderActiveTabFromEdits();
+        }
+        function removePaxSeat(passengerId) {
+            const tab = reportTabs.find(t => t.id === activeTabId);
+            if (!tab) return;
+            const p = tab.passengers.find(pp => pp.id === passengerId);
+            if (!p || !p.seat) return;
+            if (!confirm('Remove seat ' + p.seat + ' and move this passenger to the Unassigned list?')) return;
+            const oldSeat = p.seat;
+            p.seat = '';
+            trackSeatMove(p, oldSeat, '');
+            saveTabsToStorage();
+            rerenderActiveTabFromEdits();
+            lookupState = { phase: 'result', digits: [], letter: null, passengerId: p.id, editingPassengerId: null, seatEditDigits: [], seatEditLetter: null, cameFromCard: false,
+                flashMessage: '✓ Seat ' + oldSeat + ' removed. Passenger is now Unassigned.' };
+            renderSeatLookupUI();
+        }
+
         function openSeatLookup() {
             const tab = reportTabs.find(t => t.id === activeTabId);
             if (!tab) {
@@ -867,6 +1008,7 @@
                 return;
             }
             lookupState = { phase: 'row', digits: [], letter: null, passengerId: null, editingPassengerId: null, seatEditDigits: [], seatEditLetter: null, cameFromCard: false, flashMessage: null };
+            lookupNameQuery = '';
             document.getElementById('seatLookupOverlay').style.display = 'flex';
             renderSeatLookupUI();
         }
@@ -881,6 +1023,7 @@
         
         function newSeatLookup() {
             lookupState = { phase: 'row', digits: [], letter: null, passengerId: null, editingPassengerId: null, seatEditDigits: [], seatEditLetter: null, cameFromCard: false, flashMessage: null };
+            lookupNameQuery = '';
             renderSeatLookupUI();
         }
         
@@ -944,7 +1087,8 @@
             body.innerHTML =
                 '<div class="lookup-display"><span>' + d1 + '</span><span>' + d2 + '</span><span class="' + (lookupState.letter ? 'highlight' : '') + '">' + l + '</span></div>' +
                 '<div class="lookup-hint">' + (lookupState.phase === 'row' ? 'Enter row number' : 'Select seat letter') + '</div>' +
-                '<div class="lookup-dialpad ' + gridClass + '">' + keysHTML + '</div>';
+                '<div class="lookup-dialpad ' + gridClass + '">' + keysHTML + '</div>' +
+                nameSearchHTML();
         }
         
         function renderPassengerCardHTML() {
@@ -968,15 +1112,20 @@
                        '<button class="btn-primary lookup-newsearch" onclick="newSeatLookup()">New Search</button>';
             }
             const displayName = passenger.fullName || passenger.name || '—';
+            const pid = passenger.id;
+            let tierOpts = '<option value="">— None —</option>';
+            const tierList = CONFIG.TIERS.slice();
+            if (passenger.tier && tierList.indexOf(passenger.tier) === -1) tierList.push(passenger.tier);
+            tierList.forEach(function(t) { tierOpts += '<option value="' + escHtml(t) + '"' + (passenger.tier === t ? ' selected' : '') + '>' + escHtml(t) + '</option>'; });
             const rows = [
-                ['TITLE', passenger.title || '—'],
-                ['PAX NAME', displayName],
-                ['PAX DOB', passenger.dob || '—'],
-                ['PNR', passenger.pnr || '—'],
-                ['CLS', passenger.class || '—'],
-                ['FQTV', passenger.fqtv || '—'],
-                ['FQTV TYPE', passenger.tier || '—'],
-                ['MEALS', passenger.meal || 'None']
+                ['TITLE', '<input type="text" class="lookup-inline-input" maxlength="12" placeholder="MR / MRS…" autocapitalize="characters" value="' + escHtml(passenger.title || '') + '" onchange="editPaxField(\'' + pid + '\', \'title\', this)">', true],
+                ['PAX NAME', escHtml(displayName)],
+                ['PAX DOB', escHtml(passenger.dob || '—')],
+                ['PNR', escHtml(passenger.pnr || '—')],
+                ['CLS', escHtml(passenger.class || '—')],
+                ['FQTV', escHtml(passenger.fqtv || '—')],
+                ['FQTV TYPE', '<select class="lookup-inline-select" onchange="editPaxField(\'' + pid + '\', \'tier\', this)">' + tierOpts + '</select>', true],
+                ['MEALS', '<input type="text" class="lookup-inline-input" placeholder="e.g. VGML" autocapitalize="characters" value="' + escHtml(passenger.meal || '') + '" onchange="editPaxField(\'' + pid + '\', \'meal\', this)">', true]
             ];
             const rowsHTML = rows.map(function(r) {
                 return '<div class="lookup-row"><span class="lookup-label">' + r[0] + '</span><span class="lookup-value">' + r[1] + '</span></div>';
@@ -1013,6 +1162,7 @@
             const posHTML = posIdx >= 0 ? '<div class="lookup-pos">' + (posIdx + 1) + ' / ' + tab.passengers.length + '</div>' : '';
             return flashHTML + '<div class="lookup-card with-data">' + posHTML +
                    '<div class="lookup-seat-big lookup-seat-editable" onclick="startSeatEdit(\'' + passenger.id + '\')">' + (passenger.seat || 'NO SEAT') + ' <span class="seat-edit-icon">✎</span></div>' +
+                   (passenger.seat ? '<button type="button" class="lookup-remove-seat" onclick="removePaxSeat(\'' + passenger.id + '\')">✕ Remove seat (send to Unassigned)</button>' : '') +
                    '<div class="lookup-details">' + rowsHTML + '</div>' +
                    editSectionHTML +
                    '</div>' +
@@ -1333,23 +1483,39 @@
                 return a.seat.localeCompare(b.seat);
             });
             
+            categoryListItems = items;
             const listHTML = items.length === 0
                 ? '<div class="lookup-empty">No passengers found.</div>'
-                : items.map(function(it) {
+                : items.map(function(it, idx) {
                     return '<div class="category-list-row" onclick="closeCategoryList(); openPassengerCardById(\'' + it.id + '\');">' +
                            '<span class="category-list-seat">' + it.seat + '</span>' +
                            '<span class="category-list-name">' + it.name + '</span>' +
                            '<span class="category-list-tag">' + it.tag + '</span>' +
+                           '<button type="button" class="copy-pax-btn" aria-label="Copy seat and name" onclick="event.stopPropagation(); copyCategoryItem(' + idx + ')">📋</button>' +
                            '</div>';
                 }).join('');
             
             document.getElementById('categoryListBody').innerHTML =
-                '<div class="lookup-hint" style="margin-bottom:10px;"><strong>' + title + '</strong></div>' +
+                '<div class="category-list-head"><div class="lookup-hint" style="margin:0;"><strong>' + title + '</strong></div>' +
+                (items.length ? '<button type="button" class="copy-all-btn" onclick="copyCategoryAll()">📋 Copy all</button>' : '') + '</div>' +
                 '<div class="category-list">' + listHTML + '</div>';
             
             document.getElementById('categoryListOverlay').style.display = 'flex';
         }
         
+        let categoryListItems = [];
+        function paxCopyLine(it) {
+            return (it.seat && it.seat !== '—' ? it.seat : 'NO SEAT') + '  ' + (it.name || '');
+        }
+        function copyCategoryItem(idx) {
+            const it = categoryListItems[idx];
+            if (it) copyText(paxCopyLine(it), '✓ Copied ' + (it.seat || ''));
+        }
+        function copyCategoryAll() {
+            if (!categoryListItems.length) return;
+            copyText(categoryListItems.map(paxCopyLine).join('\n'), '✓ Copied ' + categoryListItems.length + ' pax');
+        }
+
         function closeCategoryList() {
             document.getElementById('categoryListOverlay').style.display = 'none';
         }
@@ -2615,7 +2781,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                 // Generate clickable meal codes (invisible styling) and wrap in <strong> to match original table bold look
                 let mealHtml = renderMealCodes(p.meal);
                 if (mealHtml) mealHtml = '<strong>' + mealHtml + '</strong>';
-                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + '🎂';
+                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(p.id);
                 let remarkIndicator = '';
                 if (p.remark === 'UPG') remarkIndicator = '<span class="upgrade-indicator">↑</span>';
                 else if (p.remark === 'DNG') remarkIndicator = '<span class="downgrade-indicator">↓</span>';
@@ -2642,7 +2808,7 @@ yesterday.setDate(yesterday.getDate() - 1);
             passengers.forEach(p => {
                 let mealHtml = renderMealCodes(p.meal);
                 if (mealHtml) mealHtml = '<strong>' + mealHtml + '</strong>';
-                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + '🎂';
+                if (p.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(p.id);
                 html += '<tr>';
                 html += '<td class="editable-seat-cell" ontouchstart="seatCellPressStart(\'' + p.id + '\')" ontouchend="seatCellPressEnd()" ontouchmove="seatCellPressEnd()" onmousedown="seatCellPressStart(\'' + p.id + '\')" onmouseup="seatCellPressEnd()" onmouseleave="seatCellPressEnd()" oncontextmenu="return false;" style="border: 1px dashed #999; background: #fffacd;">&nbsp;</td>';
                 html += '<td>' + p.title + '</td><td>' + p.name + '</td><td><strong>' + p.tier + '</strong></td><td>' + mealHtml + '</td>';
@@ -2756,7 +2922,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                                 if (passenger) {
                                     // Seat chart – meal codes are plain text (not bold) to match original seat chart style
                                     let mealHtml = renderMealCodes(passenger.meal);
-                                    if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + '🎂';
+                                    if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger.id);
                                     const tierIcon = passenger.tier === 'PLAT' ? '❤️ ' : (passenger.tier === 'EMER' ? '🔴 ' : '');
                                     if (isBusinessZone) {
                                         const businessName = truncateNameForBusinessClass(passenger.name);
@@ -2800,7 +2966,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                             html += '<td class="' + cellClass + ' ' + tierClass + '">';
                             if (passenger) {
                                 let mealHtml = renderMealCodes(passenger.meal);
-                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + '🎂';
+                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger.id);
                                 const tierIcon = passenger.tier === 'PLAT' ? '❤️ ' : (passenger.tier === 'EMER' ? '🔴 ' : '');
                                 if (isBusinessZone) {
                                     const businessName = truncateNameForBusinessClass(passenger.name);
@@ -2845,7 +3011,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                             html += '<td class="' + cellClass + ' ' + tierClass + '">';
                             if (passenger) {
                                 let mealHtml = renderMealCodes(passenger.meal);
-                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + '🎂';
+                                if (passenger.hasBirthday) mealHtml += (mealHtml ? ' ' : '') + bdayIconHTML(passenger.id);
                                 const tierIcon = passenger.tier === 'PLAT' ? '❤️ ' : (passenger.tier === 'EMER' ? '🔴 ' : '');
                                 if (isBusinessZone) {
                                     const businessName = truncateNameForBusinessClass(passenger.name);

@@ -2,7 +2,7 @@
 // Strategy: precache app shell (tolerant of single failures), then
 // stale-while-revalidate for same-origin GETs. Bump VERSION on each release.
 
-const VERSION = 'v4.5';
+const VERSION = 'v4.6';
 const CACHE_NAME = 'bpm-pro-' + VERSION;
 
 const PRECACHE_URLS = [
@@ -32,7 +32,7 @@ self.addEventListener('install', event => {
     caches.open(CACHE_NAME)
       .then(cache => Promise.all(
         // add one by one so a single missing file can't fail the whole install
-        PRECACHE_URLS.map(url => cache.add(url).catch(err => console.warn('[SW] precache skipped', url, err)))
+        PRECACHE_URLS.map(url => cache.add(new Request(url, { cache: 'reload' })).catch(err => console.warn('[SW] precache skipped', url, err)))
       ))
       .then(() => self.skipWaiting())
   );

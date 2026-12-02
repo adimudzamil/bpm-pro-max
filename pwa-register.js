@@ -178,7 +178,8 @@
     window.addEventListener('load', function () {
       updateOnlineBadge();
       updateInstallButton();
-      navigator.serviceWorker.register('./sw.js').then(function (reg) {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (reg) {
+        reg.update().catch(function () {}); // look for a new version on every open
         reg.addEventListener('updatefound', function () {
           var nw = reg.installing;
           if (!nw) return;
