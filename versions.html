@@ -300,6 +300,33 @@
             </div>
         </div>
         
+        <!-- NEW VERSION 4.1.0 - 12 December 2026 -->
+        <div class="version">
+            <h3>📋 Version 4.1.0 - Missing Business Class Names Fixed & Print A350 / A359 in 2 Pages</h3>
+            <div class="date">Released: 12 December 2026</div>
+
+            <div class="fix">
+                <span class="fix-badge">FIX</span>
+                <strong>Passengers Missing from the Business Class Seat Chart</strong>
+                <ul>
+                    <li>A passenger whose CLS is not J or Y (for example <strong>C</strong>, or blank) is no longer dropped. Any single-letter cabin code is now accepted, and a passenger is kept when they have a name and either a class or a seat.</li>
+                    <li>The business class seat chart now goes by the <strong>seat</strong>, not the CLS. J, C, blank and Y (last-minute upgrade) passengers all show when they sit in a business seat of that aircraft. Seats that are not business seats (for example 8K on the A359) stay out.</li>
+                    <li>737NR row 4 detection and the report sort (business first) now treat <strong>J and C</strong> as business class.</li>
+                    <li>Results for existing J and Y passengers are unchanged.</li>
+                </ul>
+            </div>
+
+            <div class="feature">
+                <span class="feature-badge">FEATURE</span>
+                <strong>Print A350 / A359 Seat Charts in 2 Pages</strong>
+                <ul>
+                    <li>In View mode, switch on <strong>Print in 2 pages</strong>, then tap Print. A small window lets you set the <strong>Font size</strong> and <strong>Aft View</strong> for each page separately.</li>
+                    <li>A359: page 1 is rows 2-8 and page 2 is rows 9-11. A350: page 1 is rows 1-8 and page 2 is rows 9-10. Page 2 repeats the flight header and summary line.</li>
+                    <li>It only affects printing: the chart on screen, Edit and Order modes are not changed. The switch is off by default and is not remembered.</li>
+                </ul>
+            </div>
+        </div>
+
         <!-- NEW VERSION 4.0.9 - 3 December 2026 -->
         <div class="version">
             <h3>📋 Version 4.0.9 - Copy Lists, Search by Name, Edit Passenger Details & Birthday Popup</h3>

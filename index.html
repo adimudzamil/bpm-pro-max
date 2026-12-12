@@ -36,7 +36,7 @@
                     <span class="toggle-slider"></span>
                 </label>
                 <label class="help-toggle-label version-glow" for="toggleVersion">
-                    <span id="versionLabel">🔴</span> 5 Updates 03/12/26
+                    <span id="versionLabel">🔴</span> 6 Updates 12/12/26
                 </label>
             </div>
             
@@ -1671,7 +1671,7 @@
         const CONFIG = {
             SEAT_PATTERN: /^\d{2}[A-K]$/i,
             PNR_PATTERN: /^[A-Z0-9]{6,7}$/i,
-            CLASS_PATTERN: /^[JY]$/i,
+            CLASS_PATTERN: /^[A-Z]$/i,
             TITLES: ['MR', 'MS', 'MRS', 'MISS', 'MSTR', 'DATO', 'DATIN', 'DTUK', 'TSRI', 'MDM', 'DR', 'PROF'],
             TIERS: ['ELIT', 'PLAT', 'GOLD', 'RUBY', 'SLVR', 'BLUE', 'SAPH', 'EMER'],
             DOB_PATTERN: /^\d{1,2}\/\d{1,2}$/
@@ -1811,7 +1811,7 @@
                         const fifthChar = acft[4];
                         if (['X','L','V','F'].includes(fourthChar)) {
                             const hasRow4Business = passengers.some(p => {
-                                if (p.seat && p.class === 'J') {
+                                if (p.seat && isBizClass(p.class)) {
                                     const rowNum = parseInt(p.seat.substring(0,2));
                                     return rowNum === 4;
                                 }
@@ -1885,13 +1885,23 @@
             }).join('/');
         }
         
+        // J and C are the business cabin codes (used for 737NR row-4 detection and report sort only).
+        function isBizClass(c) { return c === 'J' || c === 'C'; }
+
+        // Seat-based: CLS is ignored, so J, C, blank and Y (last-minute upgrade) all show
+        // when they sit in a business seat of this aircraft.
         function getBusinessClassPassengers(passengers, aircraftConfig) {
             const businessConfig = BUSINESS_CLASS_TEMPLATES[aircraftConfig];
             if (!businessConfig) return [];
+            const is737 = ['737NG', '737MAX', '737NR'].includes(aircraftConfig);
             return passengers.filter(p => {
-                if (p.class !== 'J' || !p.seat) return false;
+                if (!p.seat) return false;
                 const rowNum = parseInt(p.seat.replace(/[A-Z]/g, ''));
-                return businessConfig.businessRows.includes(rowNum);
+                if (!businessConfig.businessRows.includes(rowNum)) return false;
+                if (is737) return true; // 737 template builds seats differently: row check only
+                const letters = businessConfig.seatMap && businessConfig.seatMap[String(rowNum)];
+                const letter = p.seat.charAt(p.seat.length - 1).toUpperCase();
+                return !!letters && letters.includes(letter);
             });
         }
         
@@ -2435,7 +2445,7 @@ yesterday.setDate(yesterday.getDate() - 1);
                     }
                     i++;
                 }
-                if (passenger.name && passenger.class) passengers.push(passenger);
+                if (passenger.name && (passenger.class || passenger.seat)) passengers.push(passenger);
             }
             return { flightInfo, passengers };
         }
@@ -2622,7 +2632,8 @@ yesterday.setDate(yesterday.getDate() - 1);
                     }
                 } else {
                     filtered.sort((a,b) => {
-                        if (a.class !== b.class) return a.class === 'J' ? -1 : 1;
+                        const aBiz = isBizClass(a.class), bBiz = isBizClass(b.class);
+                        if (aBiz !== bBiz) return aBiz ? -1 : 1;
                         if (!a.seat) return 1;
                         if (!b.seat) return -1;
                         return parseInt(a.seat) - parseInt(b.seat);
@@ -2877,15 +2888,6 @@ yesterday.setDate(yesterday.getDate() - 1);
             return mealDisplay;
         }
         
-        function getBusinessClassPassengers(passengers, aircraftConfig) {
-            const businessConfig = BUSINESS_CLASS_TEMPLATES[aircraftConfig];
-            if (!businessConfig) return [];
-            return passengers.filter(p => {
-                if (p.class !== 'J' || !p.seat) return false;
-                const rowNum = parseInt(p.seat.replace(/[A-Z]/g, ''));
-                return businessConfig.businessRows.includes(rowNum);
-            });
-        }
         
         function generateSeatChart(passengers, zone, aircraftConfig) {
             const seatMap = SEAT_MAPS[aircraftConfig];
