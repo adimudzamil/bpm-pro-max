@@ -519,7 +519,7 @@
   </div>
 
   <section class="card" id="allowanceCard" style="display:none">
-    <h2>Allowance ESTIMATE 💰<small>CABIN CREW only · productivity + block-hour + meal, estimated from this roster</small></h2>
+    <h2>Allowance ESTIMATE 💰<small>Cabin crew &amp; pilots · estimated from this roster</small></h2>
 <div class="allowance-controls">
   <div class="allow-row">
     <label for="allowGradeSelect">Grade</label>
@@ -546,7 +546,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.4· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.5· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -1559,7 +1559,7 @@ function buildDays(legs){
         arrStn: sameDay ? l.arrStn : '', arrTime: sameDay ? l.arrTime : '',
         dutyEnd: sameDay ? l.debriefTime : '',
         work: l.work,
-        block: l.flyHrs, dutyHrs: l.dutyHrs,
+        block: l.flyHrs, dutyHrs: l.dutyHrs, x2: isDoubleSector(l),
         dutyCode: l.sdc, ac: l.ac
       });
       if(!sameDay){
@@ -1631,7 +1631,7 @@ function render(){
   const tbody = document.getElementById('outBody');
   tbody.innerHTML='';
   const blockHrsAll=[], dutyHrsAll=[];
-  let offAtBase=0, offAway=0;
+  let offAtBase=0, offAway=0, extraMin=0;
   const codesUsed = new Set();
 
   for(const day of DAYS){
@@ -1673,7 +1673,8 @@ function render(){
       });
       tbody.appendChild(tr);
       if(r.block) blockHrsAll.push(r.block);
-      if(r.dutyHrs) dutyHrsAll.push(r.dutyHrs);
+      if(r.x2) extraMin += flyMin(r.block);
+      if(r.dutyHrs && !isGRM(r.item)) dutyHrsAll.push(r.dutyHrs);
       if(r.dutyCode) r.dutyCode.split(',').map(s=>s.trim()).filter(Boolean).forEach(c=>codesUsed.add(c));
       if(r.item) codesUsed.add(r.item);
     });
@@ -1696,7 +1697,8 @@ function render(){
   updateCrewNameDisplay();
 
   document.getElementById('statsBody').innerHTML = `
-    <div>Actual Block Hours<b>${sumHrs(blockHrsAll)}</b></div>
+    ${isPilot() ? `<div>Flying Hours<b>${sumHrs(blockHrsAll)}</b></div>` : ''}
+    <div>Actual Block Hours<b>${isPilot() ? decHrsToHHMM(blockHrsAll.reduce((t,x)=>t+flyMin(x),extraMin)/60) : sumHrs(blockHrsAll)}</b></div>
     <div>Duty Hours<b>${sumHrs(dutyHrsAll)}</b></div>
     <div>OFF Days At Base<b>${offAtBase}</b></div>
     <div>OFF Days Away From Base<b>${offAway}</b></div>
@@ -1977,6 +1979,21 @@ const GRADE_RATES = {
 };
 const INC_RATE = 7; // flat, all grades
 
+// Pilots: duty pay per duty hour (fly = hourly duty rate), block excess above 80h. CDT: meals only.
+const PILOT_RATES = {
+  CAPT:{label:'CAPT', fly:240, excess:95},
+  FO:  {label:'FO',   fly:175, excess:75},
+  SO:  {label:'SO',   fly:175, excess:75},
+  CDT: {label:'CDT',  fly:0,   excess:0}
+};
+const isPilot = () => !!PILOT_RATES[DETECTED_GRADE];
+// LHR/CDG are flown by two crews, so the roster shows half: count it twice for block hours.
+const isDoubleSector = l => [l.depStn,l.arrStn].some(x=>/^(LHR|CDG)$/.test(x||''));
+const isGRM = item => /^GRM/i.test(item||'');
+const flyMin = s => { const m=/^(\d{1,2}):(\d{2})$/.exec(String(s||'').trim()); return m ? +m[1]*60 + +m[2] : 0; };
+function loadTrainerRate(){ return parseFloat(localStorage.getItem('rosterParserTrainerRate')) || 0; }
+function saveTrainerRate(v){ localStorage.setItem('rosterParserTrainerRate', v); renderAllowance(); }
+
 // Allowance scope: 'month' (default) restricts the calculation to the
 // calendar month (1st to last day) that makes up most of the loaded
 // roster — duties that spill into an adjacent month are excluded, since
@@ -2031,6 +2048,7 @@ function parseCrewMetadataCell(s){
   const parts = s.split('|').map(p=>p.trim()).filter(Boolean);
   if(parts.length < 2) return null;
   const last = parts[parts.length-1].toUpperCase();
+  if(PILOT_RATES[last]) return { name: parts[0], grade: last };
   if(!/^(IFSS|IFS|LSS|LS|FSS|FS)$/.test(last)) return null;
   const grade = rankToGrade(last);
   if(!grade) return null;
@@ -2077,7 +2095,7 @@ const DEFAULT_STATION_REGION = {
   BWN:'South East Asia', CEB:'South East Asia', KRB:'South East Asia', HKT:'South East Asia',
   DAD:'South East Asia', SOC:'South East Asia', KTI:'South East Asia', KJT:'South East Asia', BPN:'South East Asia', KNO:'South East Asia', CNX:'South East Asia',
   // East Asia
-  NRT:'East Asia', HND:'East Asia', KIX:'East Asia', ICN:'East Asia', PVG:'East Asia',
+  NRT:'East Asia', SDJ:'East Asia', HND:'East Asia', KIX:'East Asia', ICN:'East Asia', PVG:'East Asia',
   PEK:'East Asia', PKX:'East Asia', HKG:'East Asia', TPE:'East Asia', CAN:'East Asia',
   SZX:'East Asia', CTU:'East Asia', XMN:'East Asia', NGO:'East Asia', FUK:'East Asia', CSX:'East Asia', TFU:'East Asia', CTS:'East Asia', YIA:'South East Asia', PUS:'East Asia',
   // South Asia
@@ -2134,7 +2152,8 @@ function saveAllowGrade(g){
 }
 function onGradeChange(){
   const sel = document.getElementById('allowGradeSelect');
-  saveAllowGrade(sel.value);
+  if(isPilot()) DETECTED_GRADE = sel.value;
+  else saveAllowGrade(sel.value);
   renderAllowance();
 }
 
@@ -2226,6 +2245,21 @@ function computeAllowance(grade, scope){
   const excessHrs = Math.max(0, totalFlyHrs - 80);
   const excessPay = excessHrs*rates.excess;
 
+  const { mealItems, mealTotal, unresolvedStations } = computeMeals(inScope);
+
+  const grandTotal = prodTotal + incTotal + excessPay + mealTotal;
+  return {
+    grade, rates, scope, scopeRange,
+    prodItems, prodTotal, incTotal,
+    snyExcludedCount, snyExcludedDutyHrs,
+    totalFlyHrs, excessHrs, excessPay,
+    mealItems, mealTotal,
+    unresolvedStations,
+    grandTotal
+  };
+}
+
+function computeMeals(inScope){
   // 3) Meals: build "duty periods" (report -> debrief) per calendar leg
   //    group, then find rest gaps > 3h between consecutive periods of the
   //    SAME pairing (mid-trip layovers only — not days off at home).
@@ -2246,6 +2280,12 @@ function computeAllowance(grade, scope){
     p.endStation = lastLeg.arrStn;
   }
 
+  // GRM (ground movement) windows: no meals inside them, and the station moves on.
+  const grm = LAST_LEGS.filter(l=>l.isGround && isGRM(l.item)).map(l=>({
+    start: l.reportDate ? combineDT(l.reportDate,l.reportTime) : null,
+    end: l.debriefDate ? combineDT(l.debriefDate,l.debriefTime) : null,
+    to: l.arrStn })).filter(g=>g.start && g.end).sort((x,y)=>x.end-y.end);
+
   const mealItems = [];
   const unresolvedStations = new Set();
   let mealTotal = 0;
@@ -2255,35 +2295,84 @@ function computeAllowance(grade, scope){
     if(!a.end || !b.report) continue;
     const durHrs = (b.report - a.end)/3600000;
     if(durHrs <= 3) continue;
-    const region = regionForStation(a.endStation);
-    if(!region){ unresolvedStations.add(a.endStation); continue; }
-    const rates3 = MEAL_REGION_RATES[region];
     let d = new Date(a.end.getFullYear(), a.end.getMonth(), a.end.getDate());
 while (true) {
   for (const w of MEAL_WINDOWS) {
     const wStart = new Date(d.getTime() + w.start * 60000);
     const wEnd = new Date(d.getTime() + w.end * 60000);
     if (wStart < b.report && wEnd > a.end && inScope(d)) {
-      const rate = rates3[w.code];
+      if (grm.some(g => wStart >= g.start && wEnd <= g.end)) continue;
+      const moved = grm.filter(g => g.to && g.end > a.end && g.end <= wStart).pop();
+      const station = moved ? moved.to : a.endStation;
+      const region = regionForStation(station);
+      if (!region) { unresolvedStations.add(station); continue; }
+      const rate = MEAL_REGION_RATES[region][w.code];
       mealTotal += rate;
-      mealItems.push({ pairing: a.pairing, date: ymdKey(d), station: a.endStation, region, meal: w.label, rate });
+      mealItems.push({ pairing: a.pairing, date: ymdKey(d), station, region, meal: w.label, rate });
     }
   }
   if (d >= new Date(b.report.getFullYear(), b.report.getMonth(), b.report.getDate())) break;
   d = addDays(d, 1);
 }
   }
+  return { mealItems, mealTotal, unresolvedStations: Array.from(unresolvedStations) };
+}
 
-  const grandTotal = prodTotal + incTotal + excessPay + mealTotal;
-  return {
-    grade, rates, scope, scopeRange,
-    prodItems, prodTotal, incTotal,
-    snyExcludedCount, snyExcludedDutyHrs,
-    totalFlyHrs, excessHrs, excessPay,
-    mealItems, mealTotal,
-    unresolvedStations: Array.from(unresolvedStations),
-    grandTotal
-  };
+function computePilotAllowance(grade, scope){
+  if(!LAST_LEGS || !LAST_LEGS.length) return null;
+  const rates = PILOT_RATES[grade];
+  const scopeRange = scope !== 'all' ? getRosterMonthRange() : null;
+  const inScope = d => !scopeRange || !d || (ymdKey(d) >= scopeRange.startKey && ymdKey(d) <= scopeRange.endKey);
+  const dutyItems = [], flyDays = new Set(), trainerDays = new Map();
+  let dutyMin = 0, blockMin = 0;
+  for(const l of LAST_LEGS){
+    const min = flyMin(l.flyHrs), d = l.depDate || l.reportDate;
+    if(!min || l.isGround) continue;
+    flyDays.add(ymdKey(d));
+    if(isNonPayableWorkType(l.work) || !inScope(d)) continue;
+    blockMin += isDoubleSector(l) ? min*2 : min;
+  }
+  for(const l of LAST_LEGS){
+    const d = l.reportDate || l.depDate;
+    const tag = String(l.sdc||'').split(',').map(x=>x.trim()).find(x=>/^(TRI|TRAINER)$/i.test(x));
+    if(tag && rates.fly && d && inScope(d) && !isGRM(l.item) && !flyDays.has(ymdKey(d))) trainerDays.set(ymdKey(d), tag);
+  }
+  // Duty pay: every payable duty on its Duty Hrs, same segments as cabin crew productivity (GRM unpaid).
+  if(rates.fly) for(const l of LAST_LEGS){
+    const m = flyMin(l.dutyHrs), d = l.reportDate || l.depDate || null;
+    if(!m || isNonPayableWorkType(l.work) || (l.isGround && !isPayableGroundDuty(l.item)) || !inScope(d)) continue;
+    if(d && trainerDays.has(ymdKey(d))) continue; // TRI/Trainer days are paid the daily rate instead
+    dutyMin += m;
+    dutyItems.push({date: d?ymdKey(d):'', pairing:l.pairingId||l.item||'—', item:l.item, hrs:l.dutyHrs, pay:m/60*rates.fly});
+  }
+  const flyTotal = dutyItems.reduce((t,i)=>t+i.pay,0);
+  const excessHrs = Math.max(0, blockMin/60 - 80), excessPay = excessHrs*rates.excess;
+  const trainerRate = loadTrainerRate(), trainerTotal = trainerDays.size*trainerRate;
+  const meals = computeMeals(inScope);
+  return { grade, rates, scope, scopeRange, dutyItems, flyTotal, dutyHrs:dutyMin/60, blockHrs:blockMin/60,
+    excessHrs, excessPay, trainerDays, trainerRate, trainerTotal, ...meals,
+    grandTotal: flyTotal + excessPay + trainerTotal + meals.mealTotal };
+}
+
+function pilotAllowanceHTML(r){
+  const stat = (t,v,c='') => `<div class="stat ${c}">${t}<b>${fmtMYR(v)}</b></div>`;
+  let html = '<div class="allowance-summary">'
+    + (r.rates.fly ? stat(`Duty pay (${decHrsToHHMM(r.dutyHrs)} × RM${r.rates.fly}/hr)`, r.flyTotal)
+      + stat(`Block hr excess (${decHrsToHHMM(r.blockHrs)} block − 80:00 × RM${r.rates.excess}/hr)`, r.excessPay) : '')
+    + (r.trainerDays.size ? stat(`TRI/Trainer (${r.trainerDays.size} days × RM${r.trainerRate})`, r.trainerTotal) : '')
+    + stat(`Meal allowance (${r.mealItems.length} meals, fixed regional rates)`, r.mealTotal)
+    + stat('Estimated Total', r.grandTotal, 'grand') + '</div>';
+  if(r.trainerDays.size) html += `<div style="padding:8px 12px;font-size:12px">TRI/Trainer daily rate (RM) <input type="number" min="0" inputmode="decimal" value="${r.trainerRate||''}" onchange="saveTrainerRate(this.value)" style="width:100px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px"></div>`;
+  if(r.unresolvedStations.length) html += `<div class="allowance-unresolved"><div style="font-size:11px;color:var(--warn)">⚠ Unknown region, meals excluded until assigned:</div>${r.unresolvedStations.map(stn=>`<div class="row"><b>${stn}</b> <select data-stn="${stn}" onchange="assignStationRegion(this)"><option value="">Choose region…</option>${Object.keys(MEAL_REGION_RATES).map(x=>`<option value="${x}">${x}</option>`).join('')}</select></div>`).join('')}</div>`;
+  const rows = [
+    ...r.dutyItems.map(i=>({d:i.date, p:i.pairing, t:'Duty pay', c:`${i.hrs} × RM${r.rates.fly}/hr`, v:i.pay})),
+    ...[...r.trainerDays].map(([d,tag])=>({d, p:'—', t:tag, c:'daily rate', v:r.trainerRate})),
+    ...r.mealItems.map(i=>({d:i.date, p:i.pairing, t:`Meal (${i.meal})`, c:`${i.station} (${i.region}) fixed rate`, v:i.rate}))
+  ].sort((a,b)=>a.d.localeCompare(b.d));
+  const sum = (k,x) => rows.filter(o=>o[k]===x).reduce((t,o)=>t+o.v,0);
+  let body = rows.map(o=>`<tr class="allowance-clickable-row" onclick="showAllowanceRowDetails('${o.d}','${String(o.p||'').replace(/'/g,"\\'")}',${sum('d',o.d)},${sum('p',o.p)})"><td class="date">${ymdToLabel(o.d)}</td><td>${o.p||'—'}</td><td>${o.t}</td><td>${o.c}</td><td class="num">${fmtMYR(o.v)}</td></tr>`).join('');
+  if(r.excessPay>0) body += `<tr><td class="date">—</td><td>—</td><td>Block Hr Excess</td><td>${decHrsToHHMM(r.excessHrs)} × RM${r.rates.excess}/hr</td><td class="num">${fmtMYR(r.excessPay)}</td></tr>`;
+  return html + `<div class="allowance-items"><div class="tableWrap"><table><thead><tr><th>Date</th><th>Pairing</th><th>Type</th><th>Calculation</th><th>Amount</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 
 function combineDT(dateObj, timeStr){
@@ -2319,6 +2408,7 @@ function resetAllowanceUI() {
   document.getElementById('allowanceCard').style.display = 'none';
   document.getElementById('allowanceImageBtn').style.display = 'none';
   updateScopeButtons();
+  if(isPilot()) log('Detected pilot rank '+DETECTED_GRADE+' from roster.', 'ok');
   if(DETECTED_GRADE && GRADE_RATES[DETECTED_GRADE]){
     saveAllowGrade(DETECTED_GRADE);
     log('Detected grade '+DETECTED_GRADE+' ('+GRADE_RATES[DETECTED_GRADE].label+') from roster — allowance will use this automatically.', 'ok');
@@ -2338,12 +2428,17 @@ function renderAllowance(){
   const body = document.getElementById('allowanceBody');
   const gradeSel = document.getElementById('allowGradeSelect');
 
-  const grade = loadAllowGrade();
+  const pilot = isPilot();
+if(!gradeSel.dataset.cabin) gradeSel.dataset.cabin = gradeSel.innerHTML;
+gradeSel.innerHTML = pilot ? Object.keys(PILOT_RATES).map(g=>`<option value="${g}">${g}</option>`).join('') : gradeSel.dataset.cabin;
+  const grade = pilot ? DETECTED_GRADE : loadAllowGrade();
 gradeSel.value = grade;
+const sub = card.querySelector('h2 small');
+if(sub) sub.textContent = pilot ? 'PILOT · duty pay + block-hour + meal, estimated from this roster' : 'CABIN CREW · productivity + incentive + block-hour + meal, estimated from this roster';
 updateScopeButtons();
 
 const scope = loadAllowScope();
-const result = computeAllowance(grade, scope);
+const result = pilot ? computePilotAllowance(grade, scope) : computeAllowance(grade, scope);
 card.style.display = 'block';
 toolbar.style.display = 'flex';
 
@@ -2360,6 +2455,8 @@ if (!result) {
   body.innerHTML = '<div class="allowance-empty">No leg-level data available for this roster (older saved rosters made before this feature don\'t have it) — re-parse or re-save to enable allowance estimate.</div>';
   return;
 }
+
+  if(pilot){ body.innerHTML = pilotAllowanceHTML(result); return; }
 
   const totalDutyHrs = sumHrs(result.prodItems.map(it=>it.dutyHrs));
 
