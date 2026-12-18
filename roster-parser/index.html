@@ -546,7 +546,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.5· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.6· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -1048,7 +1048,7 @@ function parseXLSXRows(buf){
   for(let i=headerIdx+1;i<aoa.length;i++){
     const r = aoa[i];
     if(!r || r.every(c=>c==='' || c===null || c===undefined)) continue;
-    const get = j => (j==null || j<0) ? '' : String(r[j]===undefined?'':r[j]).trim();
+    const get = j => (j==null || j<0) ? '' : String(r[j]===undefined?'':r[j]).trim().replace(/\(-36[3-6]\)/g,'(+1)');
     let rawDate = r[idx.date];
     if(get(idx.date)==='Date') continue;
 
@@ -1559,7 +1559,7 @@ function buildDays(legs){
         arrStn: sameDay ? l.arrStn : '', arrTime: sameDay ? l.arrTime : '',
         dutyEnd: sameDay ? l.debriefTime : '',
         work: l.work,
-        block: l.flyHrs, dutyHrs: l.dutyHrs, x2: isDoubleSector(l),
+        block: l.flyHrs, dutyHrs: l.dutyHrs, adjMin: Math.round(flyMin(l.flyHrs)*sectorFactor(l)), factor: sectorFactor(l),
         dutyCode: l.sdc, ac: l.ac
       });
       if(!sameDay){
@@ -1630,6 +1630,11 @@ function formatTime(minutes) {
 function render(){
   const tbody = document.getElementById('outBody');
   tbody.innerHTML='';
+  const pilotMode = isPilot();
+  const hr = document.querySelector('#outTable thead tr');
+  hr.querySelectorAll('.pilotTh').forEach(e=>e.remove());
+  hr.children[9].textContent = pilotMode ? 'Flying Hrs' : 'Actual Block Hours';
+  if(pilotMode){ const th=document.createElement('th'); th.className='pilotTh'; th.textContent='Actual Block (adj.)'; hr.appendChild(th); }
   const blockHrsAll=[], dutyHrsAll=[];
   let offAtBase=0, offAway=0, extraMin=0;
   const codesUsed = new Set();
@@ -1656,6 +1661,7 @@ function render(){
         ri===0 ? DOW[day.date.getDay()].slice(0,3) : '',
         dutyStartVal, r.item, r.rank, depCombined, arrCombined, dutyEndVal, r.work, r.block, dutyHrsVal, r.dutyCode, r.ac
       ];
+      if(pilotMode) cells.push(r.adjMin ? fmtHM(r.adjMin) + (r.factor>1 ? ' (×'+r.factor+')' : '') : '');
       cells.forEach((c,ci)=>{
         const td = document.createElement('td');
         if(ci===11 && c && c.includes(',')){
@@ -1673,7 +1679,7 @@ function render(){
       });
       tbody.appendChild(tr);
       if(r.block) blockHrsAll.push(r.block);
-      if(r.x2) extraMin += flyMin(r.block);
+      if(r.adjMin!=null) extraMin += r.adjMin - flyMin(r.block);
       if(r.dutyHrs && !isGRM(r.item)) dutyHrsAll.push(r.dutyHrs);
       if(r.dutyCode) r.dutyCode.split(',').map(s=>s.trim()).filter(Boolean).forEach(c=>codesUsed.add(c));
       if(r.item) codesUsed.add(r.item);
@@ -1751,12 +1757,13 @@ function addLegendRow(code='', desc=''){
 ===================================================================== */
 const CSV_HEADER = ['Date','Day','Duty Start','Item','Overrd Rank','Dep/Start','Arr/End','Duty End','Work Type','Actual Block Hours','Duty Hours','DutyCode','Ac Type'];
 
+const csvHeader = () => isPilot() ? [...CSV_HEADER,'Actual Block (adj.)'] : CSV_HEADER;
 function visibleIndices(){
-  return CSV_HEADER.map((_,i)=>i).filter(i=>!COL_PREFS.hidden.includes(i));
+  return csvHeader().map((_,i)=>i).filter(i=>!COL_PREFS.hidden.includes(i));
 }
 function tableToTSV(){
   const idxs = visibleIndices();
-  const rows = [idxs.map(i=>CSV_HEADER[i])];
+  const rows = [idxs.map(i=>csvHeader()[i])];
   document.querySelectorAll('#outBody tr').forEach(tr=>{
     const tds = Array.from(tr.children);
     rows.push(idxs.map(i=> tds[i] ? tds[i].textContent : ''));
@@ -1766,7 +1773,7 @@ function tableToTSV(){
 function copyTSV(){ navigator.clipboard.writeText(tableToTSV()).then(()=>log('Copied to clipboard.','ok')); }
 function downloadCSV(){
   const idxs = visibleIndices();
-  const rows = [idxs.map(i=>CSV_HEADER[i])];
+  const rows = [idxs.map(i=>csvHeader()[i])];
   document.querySelectorAll('#outBody tr').forEach(tr=>{
     const tds = Array.from(tr.children);
     rows.push(idxs.map(i=>'"'+(tds[i] ? tds[i].textContent : '').replace(/"/g,'""')+'"'));
@@ -1987,8 +1994,15 @@ const PILOT_RATES = {
   CDT: {label:'CDT',  fly:0,   excess:0}
 };
 const isPilot = () => !!PILOT_RATES[DETECTED_GRADE];
-// LHR/CDG are flown by two crews, so the roster shows half: count it twice for block hours.
-const isDoubleSector = l => [l.depStn,l.arrStn].some(x=>/^(LHR|CDG)$/.test(x||''));
+// Augmented crews: the roster shows only the hours each pilot flew, so scale up for block hours.
+// LHR/CDG = 4 pilots (x2), AKL = 3 pilots (x1.5). Others can be added by the user (saved on device).
+const CREW_FACTOR_DEFAULT = {LHR:2, CDG:2, AKL:1.5};
+function loadCrewFactors(){ try{ return {...CREW_FACTOR_DEFAULT, ...JSON.parse(localStorage.getItem('rosterParserCrewFactors')||'{}')}; }catch(e){ return {...CREW_FACTOR_DEFAULT}; } }
+function saveCrewFactor(stn, f){ const o=loadCrewFactors(); o[stn]=parseFloat(f)||1; localStorage.setItem('rosterParserCrewFactors', JSON.stringify(o)); render(); renderAllowance(); }
+const sectorFactor = l => { const f=loadCrewFactors(); return Math.max(1, f[l.depStn]||1, f[l.arrStn]||1); };
+function loadPilotRate(g){ const v=parseFloat(localStorage.getItem('rosterParserPilotRate_'+g)); return v>=0 ? v : PILOT_RATES[g].fly; }
+function savePilotRate(g, v){ localStorage.setItem('rosterParserPilotRate_'+g, v===''?'':parseFloat(v)); renderAllowance(); }
+const fmtHM = m => String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 const isGRM = item => /^GRM/i.test(item||'');
 const flyMin = s => { const m=/^(\d{1,2}):(\d{2})$/.exec(String(s||'').trim()); return m ? +m[1]*60 + +m[2] : 0; };
 function loadTrainerRate(){ return parseFloat(localStorage.getItem('rosterParserTrainerRate')) || 0; }
@@ -2320,7 +2334,9 @@ while (true) {
 
 function computePilotAllowance(grade, scope){
   if(!LAST_LEGS || !LAST_LEGS.length) return null;
-  const rates = PILOT_RATES[grade];
+  const rates = {...PILOT_RATES[grade]};
+  if(rates.fly) rates.fly = loadPilotRate(grade);
+  const factors = loadCrewFactors(), suspects = new Map();
   const scopeRange = scope !== 'all' ? getRosterMonthRange() : null;
   const inScope = d => !scopeRange || !d || (ymdKey(d) >= scopeRange.startKey && ymdKey(d) <= scopeRange.endKey);
   const dutyItems = [], flyDays = new Set(), trainerDays = new Map();
@@ -2330,7 +2346,9 @@ function computePilotAllowance(grade, scope){
     if(!min || l.isGround) continue;
     flyDays.add(ymdKey(d));
     if(isNonPayableWorkType(l.work) || !inScope(d)) continue;
-    blockMin += isDoubleSector(l) ? min*2 : min;
+    blockMin += Math.round(min*sectorFactor(l));
+    const stn = l.depStn==='KUL' ? l.arrStn : l.depStn, gap = flyMin(l.dutyHrs) - min;
+    if(stn && !(stn in factors) && gap >= 360 && !suspects.has(stn)) suspects.set(stn, {fly:l.flyHrs, duty:l.dutyHrs});
   }
   for(const l of LAST_LEGS){
     const d = l.reportDate || l.depDate;
@@ -2349,14 +2367,17 @@ function computePilotAllowance(grade, scope){
   const excessHrs = Math.max(0, blockMin/60 - 80), excessPay = excessHrs*rates.excess;
   const trainerRate = loadTrainerRate(), trainerTotal = trainerDays.size*trainerRate;
   const meals = computeMeals(inScope);
-  return { grade, rates, scope, scopeRange, dutyItems, flyTotal, dutyHrs:dutyMin/60, blockHrs:blockMin/60,
+  return { grade, rates, scope, scopeRange, suspects, dutyItems, flyTotal, dutyHrs:dutyMin/60, blockHrs:blockMin/60,
     excessHrs, excessPay, trainerDays, trainerRate, trainerTotal, ...meals,
     grandTotal: flyTotal + excessPay + trainerTotal + meals.mealTotal };
 }
 
 function pilotAllowanceHTML(r){
   const stat = (t,v,c='') => `<div class="stat ${c}">${t}<b>${fmtMYR(v)}</b></div>`;
-  let html = '<div class="allowance-summary">'
+  let html = '';
+  if(r.rates.fly) html += `<div style="padding:8px 12px;font-size:12px">${r.grade} duty rate (RM/hr) <input type="number" min="0" inputmode="decimal" value="${r.rates.fly}" onchange="savePilotRate('${r.grade}',this.value)" style="width:100px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px"></div>`;
+  if(r.suspects.size) html += `<div class="allowance-unresolved"><div style="font-size:11px;color:var(--warn)">⚠ Long duty vs. flying time – extra pilots on these? Pick the crew factor (×1 keeps it as is):</div>${[...r.suspects].map(([stn,v])=>`<div class="row"><b>${stn}</b> shown ${v.fly}, duty ${v.duty} <select onchange="saveCrewFactor('${stn}',this.value)"><option value="">Choose…</option><option value="1">×1 (2 pilots)</option><option value="1.5">×1.5 (3 pilots)</option><option value="2">×2 (4 pilots)</option></select></div>`).join('')}</div>`;
+  html += '<div class="allowance-summary">'
     + (r.rates.fly ? stat(`Duty pay (${decHrsToHHMM(r.dutyHrs)} × RM${r.rates.fly}/hr)`, r.flyTotal)
       + stat(`Block hr excess (${decHrsToHHMM(r.blockHrs)} block − 80:00 × RM${r.rates.excess}/hr)`, r.excessPay) : '')
     + (r.trainerDays.size ? stat(`TRI/Trainer (${r.trainerDays.size} days × RM${r.trainerRate})`, r.trainerTotal) : '')

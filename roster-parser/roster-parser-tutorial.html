@@ -330,7 +330,7 @@
   </a>
   <div class="title-group">
     <h1>📖 ROSTER <span>PARSER</span> · TUTORIAL</h1>
-    <div class="sub">Complete user guide for the aviation crew roster tool · by 2100551 · v4.5</div>
+    <div class="sub">Complete user guide for the aviation crew roster tool · by 2100551 · v4.6</div>
   </div>
 </header>
 
@@ -683,7 +683,7 @@
             <div class="desc">Number of days you were off but <strong>away</strong> from base — includes layovers (LO).</div>
           </div>
         </div>
-        <div class="tip">💡 <strong>Pilots (v4.5):</strong> the panel also shows <strong>Flying Hours</strong> (as printed in the roster), while <strong>Actual Block Hours</strong> counts LHR and CDG flying hours twice. GRM duty is left out of Duty Hours for everyone.</div>
+        <div class="tip">💡 <strong>Pilots (v4.5):</strong> the panel also shows <strong>Flying Hours</strong> (as printed in the roster), while <strong>Actual Block Hours</strong> counts LHR/CDG flying hours twice and AKL ×1.5. GRM duty is left out of Duty Hours for everyone.</div>
         <div class="tip">💡 "OFF Days Away From Base" counts any day you're not flying but also not at home base.</div>
       </div>
     </div>
@@ -727,8 +727,8 @@
         <table class="mini-table">
           <thead><tr><th>Component</th><th>How it’s calculated</th></tr></thead>
           <tbody>
-            <tr><td class="code">Duty pay</td><td>Duty hours × RM240 (CAPT) or RM175 (FO, SO), from duty start to duty end. CDT has no duty pay.</td></tr>
-            <tr><td class="code">Block‑hour excess</td><td>Actual block hours above 80:00 × RM95 (CAPT) or RM75 (FO, SO). On LHR and CDG the roster shows only the hours that pilot flew (two crews share the sector), so those flying hours are <strong>counted twice</strong> toward the 80 hours. This doubling never changes duty pay.</td></tr>
+            <tr><td class="code">Duty pay</td><td>Duty hours × your hourly rate, from duty start to duty end. The box above the totals starts at RM240 (CAPT) or RM175 (FO, SO) – type your actual rate and it is saved on your device. CDT has no duty pay.</td></tr>
+            <tr><td class="code">Block‑hour excess</td><td>Actual block hours above 80:00 × RM95 (CAPT) or RM75 (FO, SO). On LHR and CDG (4 pilots) the roster shows only the hours that pilot flew, so those hours are <strong>counted twice</strong>; on AKL (3 pilots) they are <strong>multiplied by 1.5</strong>. This only affects the 80‑hour count, never duty pay. The roster table gets an extra <strong>Actual Block (adj.)</strong> column showing the adjusted time. If a long sector to another station looks like it has extra pilots, the tool asks you to choose its factor.</td></tr>
             <tr><td class="code">TRI / Trainer</td><td>Days with TRI or Trainer in the SDC column and no flying are paid a daily rate instead of duty pay. Enter the amount in the box under the totals – it is saved on your device.</td></tr>
             <tr><td class="code">Meal allowance</td><td>Same rules and rates as cabin crew, for every pilot rank including CDT.</td></tr>
           </tbody>
