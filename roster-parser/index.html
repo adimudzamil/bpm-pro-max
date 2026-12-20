@@ -564,7 +564,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.10· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.12· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -2006,7 +2006,7 @@ function parseSwapPayload(s){
 function swapQR(text){ qrcode.stringToBytes = qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8'] || qrcode.stringToBytes; const q=qrcode(0,'L'); q.addData(text,'Byte'); q.make(); return q; }
 
 function drawSwapCard(p, al){
-  const W=1080, pad=48, rowH=58, qrPx=540, mono='"DM Mono",ui-monospace,Menlo,Consolas,monospace';
+  const W=1080, pad=48, rowH=58, qrPx=p.rows.length<=6?640:1000, mono='"DM Mono",ui-monospace,Menlo,Consolas,monospace';
   const q=swapQR(swapPayload(p)), n=q.getModuleCount();
   const alH = al ? 100+al.lines.length*46+80 : 0, noteH = p.note ? 96 : 0;
   const H = 260 + p.rows.length*rowH + 30 + alH + noteH + qrPx + 230;
@@ -2023,6 +2023,7 @@ function drawSwapCard(p, al){
     y+=rowH; const col = off ? '#aeb4bb' : '#f2f3f5';
     T(DOW[dt.getDay()]+' '+String(dd).padStart(2,'0')+' '+MON[mm-1], pad, y-16, '600 32px '+mono, '#c6ff3d');
     T(off ? r.a+'  (OFF)' : r.a, pad+290, y-16, '500 32px '+mono, col);
+    if(r.c) T(r.c, 690, y-16, '400 28px '+mono, '#7a934f');
     if(r.t) T(r.t, W-pad, y-16, '400 32px '+mono, '#aeb4bb', 'right');
     x.fillStyle='#1b1e22'; x.fillRect(pad,y,W-2*pad,1);
   }
@@ -2040,7 +2041,7 @@ function drawSwapCard(p, al){
   const m=Math.floor(qrPx/n), off=(box-m*n)/2; x.fillStyle='#000';
   for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+off+k*m, y+off+r*m, m, m);
   T('Scan in Roster Parser › Mutual swap › Fill swap form', W/2, y+box+60, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.10 · by 2100551', W/2, y+box+104, '400 22px '+mono, '#7a934f','center');
+  T('Roster Parser v4.12 · by 2100551', W/2, y+box+104, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
@@ -2050,16 +2051,17 @@ function makeSwapCard(){
   if(!swRank.value.trim()){ log('Enter your rank – swaps are only possible with the same rank.','warn'); swRank.focus(); return; }
   if(sel.length>31){ log('Too many rows (max 31 fit on the swap form).','warn'); return; }
   const p={n:swName.value.trim().toUpperCase(), s:swStaff.value.trim(), f:swFleet.value.trim().toUpperCase(), r:swRank.value.trim().toUpperCase(), note:swNote.value.trim(),
-    rows: sel.map(x=>{const t=swapRowText(x.r); return {d:ddmmyy(x.day.key), a:t.a, t:t.t};})};
+    rows: sel.map(x=>{const t=swapRowText(x.r); return {d:ddmmyy(x.day.key), a:t.a, t:t.t, c:clean(x.r.ac)};})};
   localStorage.setItem('rosterParserSwapProfile', JSON.stringify({n:p.n,s:p.s,f:p.f,r:p.r}));
   const al = swAllow.checked ? swapAllowance(sel) : null;
   const cv = drawSwapCard(p, al);
   openSwapModal(`<h3 style="margin:0 0 8px">Swap card</h3><img id="swapImg" style="width:100%;border-radius:8px" src="${cv.toDataURL('image/png')}">
     <div class="swRow"><button class="primary" onclick="swapShareCard()">Share card</button><button onclick="swapSaveCard()">Save PNG</button><button onclick="closeSwapModal()">Close</button></div>`);
   window.SWAP_CARD_CANVAS = cv;
+  window.SWAP_CARD_CAPTION = 'Mutual swap' + (p.r ? ' - '+p.r : '') + (p.note ? ' looking for '+p.note : '');
 }
 const swapBlob = cv => new Promise(r=>cv.toBlob(r,'image/png'));
-async function swapShareCard(){ shareOrSave(await swapBlob(SWAP_CARD_CANVAS), 'swap-card-'+(DAYS[0]?DAYS[0].key:'roster')+'.png', 'Mutual swap'); }
+async function swapShareCard(){ shareOrSave(await swapBlob(SWAP_CARD_CANVAS), 'swap-card-'+(DAYS[0]?DAYS[0].key:'roster')+'.png', SWAP_CARD_CAPTION); }
 async function swapSaveCard(){ saveBlob(await swapBlob(SWAP_CARD_CANVAS), 'swap-card-'+(DAYS[0]?DAYS[0].key:'roster')+'.png'); }
 function saveBlob(blob,name){ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000); }
 async function shareOrSave(blob,name,text){
@@ -2123,8 +2125,7 @@ function swapFlip(){ SWAP_CARDS.reverse(); swapShowCards(); }
 const SWAP_GRID = {top0:174.2, rowH:12.74, maxRows:31, L:{d:97,a:167,t:275}, R:{d:337,a:406,t:518}, w:{d:62,a:103,t:56}};
 async function buildSwapPdf(A,B,dateReq,reason){
   const {PDFDocument,StandardFonts,rgb}=PDFLib;
-  const bin=atob(SWAP_FORM_B64), bytes=Uint8Array.from(bin,ch=>ch.charCodeAt(0));
-  const doc=await PDFDocument.load(bytes), page=doc.getPages()[0], font=await doc.embedFont(StandardFonts.Helvetica);
+  const doc=await PDFDocument.load(swapBlank()), page=doc.getPages()[0], font=await doc.embedFont(StandardFonts.Helvetica);
   const put=(t,x,base,size,maxW)=>{ t=String(t||''); let s=size; while(maxW && s>5 && font.widthOfTextAtSize(t,s)>maxW) s-=.25; page.drawText(t,{x,y:792-base,size:s,font,color:rgb(0,0,.55)}); };
   [[A,191,145,131],[B,431,385,371]].forEach(([c,nx,sx,fx])=>{ put(c.n,nx,102.4,10,140); put(c.s,sx,115.4,10,150); put(c.f,fx,128.4,10,150); });
   const G=SWAP_GRID;
@@ -2136,6 +2137,20 @@ async function buildSwapPdf(A,B,dateReq,reason){
   if(line) put(line,200,ly,9.5);
   return await doc.save();
 }
+const swapBlank = () => Uint8Array.from(atob(SWAP_FORM_B64), ch=>ch.charCodeAt(0));
+let SWAP_EDIT = null;
+async function swapRebuild(){
+  const E=SWAP_EDIT, pdf=await buildSwapPdf(E.A,E.B,E.date,E.reason);
+  window.SWAP_PDF=new Blob([pdf],{type:'application/pdf'}); window.SWAP_NAME='mutual-swap-'+(E.A.s||'req')+'-'+(E.B.s||'con');
+}
+function swapShowResult(warn){
+  openSwapModal(`<h3 style="margin:0 0 8px">Mutual swap form ready</h3>${warn||''}
+    <div class="swRow"><button class="primary" onclick="swapOpenPreview()">Preview / edit</button>
+    <button onclick="shareOrSave(SWAP_PDF,SWAP_NAME+'.pdf','Mutual swap form')">Share / Email PDF</button>
+    <button onclick="saveBlob(SWAP_PDF,SWAP_NAME+'.pdf')">Download PDF</button><button onclick="swapDownloadPng()">Download PNG</button>
+    <button onclick="swapMailto()">Open email to ccmutual</button><button onclick="closeSwapModal()">Close</button></div>
+    <div class="swNote">“Share / Email PDF” lets you pick your email app with the PDF attached. “Open email” only starts the message – attach the downloaded file yourself.</div>`);
+}
 async function swapMakeForm(){
   const out=document.getElementById('swOut');
   if(SWAP_CARDS.length<2 || !SWAP_CARDS[0] || !SWAP_CARDS[1]){ out.innerHTML='<div style="color:var(--err)">Load two readable cards first.</div>'; return; }
@@ -2143,12 +2158,40 @@ async function swapMakeForm(){
   if(A.r && B.r && !sameRank(A.r,B.r)){ out.innerHTML=`<div style="color:var(--err)">Different ranks (${A.r} and ${B.r}). Mutual swaps are only allowed between crew of the same rank.</div>`; return; }
   const warn = (!A.r || !B.r) ? '<div style="color:var(--warn)">⚠ A card has no rank, so the rank match could not be checked.</div>' : '';
   if(Math.max(A.rows.length,B.rows.length)>SWAP_GRID.maxRows){ out.innerHTML='<div style="color:var(--err)">More than 31 rows – the form cannot hold them.</div>'; return; }
-  const pdf=await buildSwapPdf(A,B,swDate.value.trim(),swReason.value.trim());
-  window.SWAP_PDF=new Blob([pdf],{type:'application/pdf'}); window.SWAP_NAME='mutual-swap-'+(A.s||'req')+'-'+(B.s||'con');
-  out.innerHTML=warn+`<div class="swRow"><button class="primary" onclick="shareOrSave(SWAP_PDF,SWAP_NAME+'.pdf','Mutual swap form')">Share / Email PDF</button>
-    <button onclick="saveBlob(SWAP_PDF,SWAP_NAME+'.pdf')">Download PDF</button><button onclick="swapDownloadPng()">Download PNG</button>
-    <button onclick="swapMailto()">Open email to ccmutual</button></div>
-    <div class="swNote">“Share / Email PDF” lets you pick your email app with the PDF attached. “Open email” only starts the message – attach the downloaded file yourself.</div>`;
+  SWAP_EDIT={A:JSON.parse(JSON.stringify(A)),B:JSON.parse(JSON.stringify(B)),date:swDate.value.trim(),reason:swReason.value.trim()};
+  await swapRebuild(); swapShowResult(warn);
+}
+// ---- Preview & edit: the blank form with editable boxes laid over it ----
+async function swapOpenPreview(){
+  openSwapModal(`<h3 style="margin:0 0 6px">Preview &amp; edit</h3><div class="swNote">Tap any text on the form to change it (scroll sideways if needed), then press Update form.</div>
+    <div style="overflow:auto;border:1px solid var(--line);border-radius:6px"><div id="swPrev" style="position:relative;width:900px;background:#fff"></div></div>
+    <div class="swRow"><button class="primary" onclick="swapApplyPreview()">Update form</button><button onclick="swapShowResult()">Cancel</button></div>`);
+  const wrap=document.getElementById('swPrev'), W=900, k=W/612, E=SWAP_EDIT, G=SWAP_GRID;
+  wrap.style.height=(792*k)+'px';
+  try{
+    const doc=await pdfjsLib.getDocument({data:swapBlank()}).promise, pg=await doc.getPage(1), vp=pg.getViewport({scale:k*(window.devicePixelRatio||1)});
+    const cv=document.createElement('canvas'); cv.width=vp.width; cv.height=vp.height; cv.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%';
+    wrap.appendChild(cv); await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+  }catch(e){ wrap.style.background='#fff'; }
+  const box=(key,x,y,w,h,val,size,multi)=>{ const el=document.createElement(multi?'textarea':'input'); el.dataset.p=key; el.value=val||'';
+    el.style.cssText=`position:absolute;left:${x*k}px;top:${y*k}px;width:${w*k}px;height:${h*k}px;font:${size*k}px Helvetica,Arial,sans-serif;color:#00008c;background:rgba(0,0,140,.04);border:1px dashed rgba(0,0,140,.25);border-radius:0;padding:0 ${2*k}px;margin:0;box-sizing:border-box;line-height:${multi?size*1.25*k:h*k}px;resize:none`;
+    wrap.appendChild(el); };
+  [['A',191,145,131],['B',431,385,371]].forEach(([sd,nx,sx,fx])=>{ const c=E[sd];
+    box(sd+'|n',nx,92,142,12,c.n,10); box(sd+'|s',sx,105.2,150,12,c.s,10); box(sd+'|f',fx,118.2,150,12,c.f,10); });
+  [['A',[94,164,272],[69,108,62]],['B',[334,403,515],[68,112,58]]].forEach(([sd,xs,ws])=>{
+    for(let i=0;i<G.maxRows;i++){ const r=E[sd].rows[i]||{}, y=G.top0+i*G.rowH;
+      box(sd+'|r|'+i+'|d',xs[0],y,ws[0],G.rowH,r.d,8); box(sd+'|r|'+i+'|a',xs[1],y,ws[1],G.rowH,r.a,8); box(sd+'|r|'+i+'|t',xs[2],y,ws[2],G.rowH,r.t,8); } });
+  box('E|date',197,570,375,12.5,E.date,9.5); box('E|reason',197,584,375,56,E.reason,9.5,true);
+}
+async function swapApplyPreview(){
+  const E=SWAP_EDIT, rows={A:[],B:[]};
+  document.querySelectorAll('#swPrev [data-p]').forEach(el=>{
+    const q=el.dataset.p.split('|'), v=el.value.trim();
+    if(q[1]==='r'){ const r=rows[q[0]][+q[2]]=rows[q[0]][+q[2]]||{d:'',a:'',t:''}; r[q[3]]=v; }
+    else if(q[0]==='E') E[q[1]]=v; else E[q[0]][q[1]]=v;
+  });
+  ['A','B'].forEach(sd=>{ const rs=Array.from(rows[sd],r=>r||{d:'',a:'',t:''}); while(rs.length && !(rs[rs.length-1].d||rs[rs.length-1].a||rs[rs.length-1].t)) rs.pop(); E[sd].rows=rs; });
+  await swapRebuild(); swapShowResult('<div style="color:var(--accent)">✅ Form updated with your edits.</div>');
 }
 async function swapDownloadPng(){
   const doc=await pdfjsLib.getDocument({data:new Uint8Array(await SWAP_PDF.arrayBuffer())}).promise, pg=await doc.getPage(1), vp=pg.getViewport({scale:3});
@@ -2965,7 +3008,9 @@ function deserializeLegsFromStorage(legs){
   });
 }
 function doSaveRoster(){
-  const name = document.getElementById('saveNameInput').value.trim();
+  const nameBox = document.getElementById('saveNameInput');
+  let name = nameBox.value.trim();
+  if(!name && DETECTED_NAME){ name = DETECTED_NAME.trim(); nameBox.value = name; } // use the crew name from the roster
   const tz = document.getElementById('saveTzInput').value;
   if(!name){ log('Enter a crew name before saving.', 'err'); return; }
   if(!DAYS.length){ log('Nothing parsed yet to save.', 'err'); return; }
@@ -2980,7 +3025,8 @@ function doSaveRoster(){
     rangeStart, rangeEnd, savedAt: new Date().toISOString(),
     days: DAYS.map(d=>({date:d.key, hasData:d.hasData, rows:d.rows})),
     legs: serializeLegsForStorage(LAST_LEGS),
-    grade: DETECTED_GRADE || null
+    grade: DETECTED_GRADE || null,
+    staff: DETECTED_STAFF||'', fleet: DETECTED_FLEET||'', rank: DETECTED_RANK||''
   };
   if(overlapIdx>=0){
     if(!confirm(`${name} already has a saved roster covering an overlapping date range (${list[overlapIdx].rangeStart} to ${list[overlapIdx].rangeEnd}). Replace it?`)) return;
@@ -3011,6 +3057,7 @@ function viewSavedRoster(id){
   DETECTED_GRADE = entry.grade || null;
   DETECTED_NAME = null; // saved rosters don't carry the auto-detected name — use the saved name instead
   CURRENT_ROSTER_SAVED_NAME = entry.name || null;
+  DETECTED_STAFF = entry.staff||''; DETECTED_FLEET = entry.fleet||''; DETECTED_RANK = entry.rank||'';
   render();
   document.getElementById('toolbarRow').scrollIntoView({behavior:'smooth', block:'start'});
 
