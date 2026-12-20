@@ -564,7 +564,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.9· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.10· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -1941,7 +1941,7 @@ const noColon = t => String(t||'').replace(/\(.*?\)/g,'').replace(':','').trim()
 // Rosters saved before v4.7 lack pairing/arrival info on their rows, so fall back to the saved legs.
 function legFor(day,r){ return (LAST_LEGS||[]).find(l=>l.item===r.item && l.depDate && ymdKey(l.depDate)===day.key); }
 function swapRowList(){ const out=[]; for(const d of DAYS) d.rows.forEach((r,ri)=>{ if(r.item && r.item!=='LO'){ const l=r.pid==null||r.toStn==null ? legFor(d,r) : null;
-  out.push({k:d.key+'#'+ri, day:d, r: l&&r.toStn==null ? {...r, toStn:l.arrStn, toTime:l.arrTime} : r, pid: r.pid!=null ? r.pid : (l?l.pairingId||'':'')}); } }); return out; }
+  out.push({k:d.key+'#'+ri, day:d, r: l&&r.toStn==null ? {...r, toStn:l.arrStn, toTime:l.arrTime} : r, pid: ((pid)=> (pid===r.item || isOffCode(r.item)) ? '' : pid)(r.pid!=null ? r.pid : (l?l.pairingId||'':''))}); } }); return out; }
 function swapRowText(r){
   if(isOffCode(r.item)) return {a:clean(r.item), t:''};
   const dep=r.depStn||'', arr=r.toStn!=null ? r.toStn : (r.arrStn||'');
@@ -2040,7 +2040,7 @@ function drawSwapCard(p, al){
   const m=Math.floor(qrPx/n), off=(box-m*n)/2; x.fillStyle='#000';
   for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+off+k*m, y+off+r*m, m, m);
   T('Scan in Roster Parser › Mutual swap › Fill swap form', W/2, y+box+60, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.9 · by 2100551', W/2, y+box+104, '400 22px '+mono, '#7a934f','center');
+  T('Roster Parser v4.10 · by 2100551', W/2, y+box+104, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
