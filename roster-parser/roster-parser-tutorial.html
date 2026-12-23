@@ -330,7 +330,7 @@
   </a>
   <div class="title-group">
     <h1>📖 ROSTER <span>PARSER</span> · TUTORIAL</h1>
-    <div class="sub">Complete user guide for the aviation crew roster tool · by 2100551 · v4.16</div>
+    <div class="sub">Complete user guide for the aviation crew roster tool · by 2100551 · v4.17</div>
   </div>
 </header>
 
@@ -825,7 +825,7 @@
     <div class="section-card">
       <h2>12b. FTL Check <span class="badge">v4.14</span></h2>
       <div class="body">
-        <p>Tap <strong>FTL</strong> (next to Mutual swap), then tap any flight. A window shows the FTL of that whole duty, using the same rules and tables as your FTL website.</p>
+        <p>Tap <strong>FTL</strong> (next to Mutual swap), then tap any flight. A window shows the FTL of that whole duty, using the same rules and tables as my FTL website.</p>
         <table class="mini-table"><thead><tr><th>Shown</th><th>How it is worked out</th></tr></thead><tbody>
           <tr><td class="code">FDP</td><td>Report time to the arrival (chocks-on) of the last operating sector. Post-flight time is not part of FDP, and a PS sector at the end of the duty is left out.</td></tr>
           <tr><td class="code">Limit</td><td>From the start time, the number of sectors (PS counts unless it is last) and acclimatisation. Pilot rosters use the tech crew table, cabin crew the cabin table.</td></tr>
@@ -835,6 +835,8 @@
         <h3>Last duty end</h3>
         <p>The rest period and acclimatisation need your previous duty. It is taken from your roster automatically. For the first duty of a roster, either type your <strong>last sector's actual arrival</strong> (30 minutes post-flight is added; 45 for A330/A350 pilots; if your last sector was PS use the sector before it), or <strong>upload last month's roster</strong>. Until then the duty is treated as acclimatised.</p>
         <div class="tip">ℹ️ <strong>Acclimatisation rule:</strong> the time zone exemption applies when the station you last departed from is within 2 hours (GMT) of the station you depart from today – the same rule as the FTL website. Otherwise the night periods and rest are checked.</div>
+        <h3>Standby</h3>
+        <p><strong>Airport standby</strong> (items starting with AS): when you are called up, the FDP is counted from the <strong>start of the airport standby</strong>, and the limit comes from that start time. <strong>Home standby</strong> (any other standby code) follows the standby calculator on the FTL website: Case A (under 6 hours of standby) or Case B (6 hours or more), the 12-hour maximum standby, and the question whether you were called with 2 hours notice or less between 22:00 and 08:00. Tapping a standby row that was followed by a flight opens that duty. A standby with no flight shows the standby and your acclimatisation status.</p>
         <h3>In-flight relief</h3>
         <p>Tick <em>Augmented crew with in-flight rest</em> and answer the same questions as on the FTL website (4-crew, bunk or seat, total rest). The extended limit and latest arrival are added to the result.</p>
         <div class="tip">💡 The GMT of each station is worked out from its time zone for the exact date and time, so summer time (UK/France, Australia, New Zealand) is applied on the right day. If a station is missing you are asked for its GMT offset once.</div>

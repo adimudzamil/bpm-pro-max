@@ -569,7 +569,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.16· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.17· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -2080,7 +2080,7 @@ function drawSwapCard(p, al, link){
   for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+24+k*m, y+24+r*m, m, m);
   T('Scan with your phone camera to open it in Roster Parser,', W/2, y+box+48, '400 26px '+mono, '#aeb4bb','center');
   T('or upload this image in Mutual swap › Fill swap form', W/2, y+box+84, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.16 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
+  T('Roster Parser v4.17 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
@@ -2468,7 +2468,17 @@ function ftlDutiesOf(legs){
     if(cur) cur.legs.push(l);
     if(l.debriefTime) cur=null;
   }
-  return out.map(ftlInfo);
+  return out.map(ftlInfo).map(d=>{ d.standby=ftlStandbyOf(d,legs); return d; });
+}
+const ftlIsStandby = l => !!l && l.isGround && /^(AS|S\d)/i.test(l.item||'');
+// A standby row straight before a duty = the standby the crew was called up from. AS... = airport standby, everything else = home standby.
+function ftlStandbyOf(d, legs){
+  const i=legs.indexOf(d.legs[0]); if(i<1) return null;
+  const s=legs[i-1]; if(!ftlIsStandby(s)) return null;
+  const sd=s.reportDate||s.depDate, st=s.reportTime||s.depTime; if(!sd||!st) return null;
+  const sw=ftlWall(ymdKey(sd),st), dw=ftlWall(ymdKey(d.first.reportDate||d.first.depDate),d.first.reportTime);
+  if(dw<sw || dw-sw>24*36e5) return null;
+  return {leg:s, item:s.item, type:/^AS/i.test(s.item)?'airport':'home', ymd:ymdKey(sd), t:st, stn:s.depStn};
 }
 function ftlInfo(d){
   const ops=d.legs.slice(); while(ops.length && ops[ops.length-1].work==='PS') ops.pop();
@@ -2496,13 +2506,15 @@ function ftlLastFrom(p, crewTech){
 function ftlInputs(){
   const S=FTL_S, d=S.duty, tech=isPilot()?'tech':'cabin';
   if(!d.lastOp) return {err:'This duty has only positioning (PS) sectors – no FDP to check.'};
-  const sG=S.gmt.start!=null?S.gmt.start:ftlNeedGmt(d.startStn,d.startYmd,d.startT), eG=S.gmt.end!=null?S.gmt.end:ftlNeedGmt(d.endStn,d.endYmd,d.endT);
+  const sb=d.standby, air=!!(sb && sb.type==='airport' && !d.standbyOnly);
+  const sYmd=air?sb.ymd:d.startYmd, sT=air?sb.t:d.startT, sStn=air?(sb.stn||d.startStn):d.startStn;
+  const sG=S.gmt.start!=null?S.gmt.start:ftlNeedGmt(sStn,sYmd,sT), eG=S.gmt.end!=null?S.gmt.end:ftlNeedGmt(d.endStn,d.endYmd,d.endT);
   if(sG==null||eG==null) return {err:'Station GMT offset is missing.'};
   let last=null;
   if(S.prev==='manual' && S.manual) last=S.manual;
   else if(S.prev==='auto') last=S.autoLast;
-  const o={crew:tech, startWall:ftlWall(d.startYmd,d.startT), startG:sG, endWall:ftlWall(d.endYmd,d.endT), endG:eG, sectors:d.ops.length, last};
-  return {o};
+  const o={crew:tech, startWall:ftlWall(sYmd,sT), startG:sG, endWall:ftlWall(d.endYmd,d.endT), endG:eG, sectors:d.ops.length, last};
+  return {o, air, sb, sStn, sYmd, sT};
 }
 
 const ftlHHMM = t => { if(!t || t.indexOf(':')<0) return null; const [h,m]=t.split(':').map(Number); return isNaN(h)||isNaN(m) ? null : h+m/60; };
@@ -2518,12 +2530,38 @@ document.addEventListener('click', e=>{
   ftlOpenFor(row);
 });
 function ftlOpenFor(row){
-  const f=ftlFindDuty(row.day,row.r);
-  if(!f){ log('That row is not a flight duty.','warn'); return; }
-  const d=f.duties[f.i], prev=f.duties[f.i-1]||null;
-  let autoLast=ftlLastFrom(prev);
-  if(!autoLast && FTL_PREV_DUTIES){ const st=ftlWall(d.startYmd,d.startT); const p=[...FTL_PREV_DUTIES].reverse().find(x=>x.debrief && ftlWall(x.debrief.ymd,x.debrief.t)<=st); autoLast=ftlLastFrom(p); if(autoLast) autoLast.src='previous month'; }
-  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, relief:{on:false,four:false,bunk:false,single4:true,rest:'bunk',total:'',op:'single'}};
+  const leg=(LAST_LEGS||[]).find(l=>l.item===row.r.item && l.depDate && ymdKey(l.depDate)===row.day.key);
+  if(!leg){ log('Could not find that duty.','warn'); return; }
+  const duties=ftlDutiesOf(LAST_LEGS);
+  if(ftlIsStandby(leg)){
+    const linked=duties.findIndex(x=>x.standby && x.standby.leg===leg);
+    if(linked>=0) return ftlStart(duties,linked);
+    return ftlStartStandby(duties,leg);
+  }
+  const i=duties.findIndex(d=>d.legs.includes(leg));
+  if(i<0){ log('That row is not a flight duty.','warn'); return; }
+  ftlStart(duties,i);
+}
+function ftlPrevFallback(startWall){
+  if(!FTL_PREV_DUTIES) return null;
+  const p=[...FTL_PREV_DUTIES].reverse().find(x=>x.debrief && ftlWall(x.debrief.ymd,x.debrief.t)<=startWall), a=ftlLastFrom(p);
+  if(a) a.src='previous month'; return a;
+}
+function ftlStart(duties,i){
+  const d=duties[i], prev=duties[i-1]||null; let autoLast=ftlLastFrom(prev);
+  if(!autoLast) autoLast=ftlPrevFallback(ftlWall(d.startYmd,d.startT));
+  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, short:false, relief:{on:false,four:false,bunk:false,single4:true,rest:'bunk',total:'',op:'single'}};
+  ftlRender();
+}
+// a standby that was not followed by a flight: show the standby and the acclimatisation check
+function ftlStartStandby(duties,leg){
+  const sd=ymdKey(leg.reportDate||leg.depDate), st=leg.reportTime||leg.depTime, sw=ftlWall(sd,st);
+  const ed=leg.debriefDate?ymdKey(leg.debriefDate):sd, et=leg.debriefTime||leg.arrTime||st, stn=leg.depStn;
+  const prev=[...duties].reverse().find(x=>x.debrief && ftlWall(x.debrief.ymd,x.debrief.t)<=sw);
+  let autoLast=ftlLastFrom(prev); if(!autoLast) autoLast=ftlPrevFallback(sw);
+  const d={legs:[leg], ops:[leg], first:leg, lastOp:leg, startYmd:sd, startT:st, startStn:stn, endYmd:ed, endT:et, endStn:leg.arrStn||stn, debrief:null, standbyOnly:true,
+    standby:{leg, item:leg.item, type:/^AS/i.test(leg.item)?'airport':'home', ymd:sd, t:st, stn}};
+  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, short:false, relief:{on:false,four:false,bunk:false,single4:true,rest:'bunk',total:'',op:'single'}};
   ftlRender();
 }
 function ftlSet(path,v){ const p=path.split('.'); let o=FTL_S; while(p.length>1) o=o[p.shift()]; o[p[0]]=v; ftlRender(); }
@@ -2552,29 +2590,23 @@ async function ftlLoadPrev(f){
   if(!a){ alert('No earlier flight duty found in that roster.'); return; }
   a.src='previous month roster'; S.autoLast=a; S.prev='auto'; ftlRender();
 }
-function ftlRender(){
-  clearInterval(FTL_TIMER); const S=FTL_S, d=S.duty, tech=isPilot();
-  const col=s=>s==='ok'?'var(--accent)':s==='warning'?'var(--warn)':'var(--err)';
-  const legsTxt=d.legs.map(l=>l.item+' '+l.depStn+'-'+l.arrStn+(l.work==='PS'?' (PS)':'')).join(', ');
-  let h=`<div class="ft"><h3 style="margin:0 0 4px">FTL check</h3><div class="swNote" style="margin:0 0 8px">${ymdToLabel(d.startYmd)} · ${legsTxt}</div>`;
-  const inp=ftlInputs();
-  if(inp.err){ h+=`<div style="color:var(--err)">${inp.err}</div><div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`; openSwapModal(h); return; }
-  const r=ftlCalc(inp.o); S.r=r; const rel=ftlReliefFor(r);
-  let effLimit=r.limit, effEta=r.eta, extra='';
-  if(rel && rel.applicable && rel.scheduledMaxFDP){
-    const x=rel.scheduledMaxFDP, L={hours:Math.floor(x+1e-9),minutes:Math.round((x-Math.floor(x+1e-9))*60)}; effLimit=L; effEta=ftlEta(r,L);
-    extra=`<tr><td>With in-flight relief</td><td><b>${ftlHMs(L.hours,L.minutes)}</b> → latest arrival <b>${effEta.dest}</b> (${ftlGmtTxt(r.endG)}) · ${effEta.disp} <span style="color:${col(effEta.st)}">${effEta.txt}</span></td></tr>`
-      +(rel.permissibleMaxFDP?`<tr><td>With PIC discretion</td><td>up to ${ftlHM(rel.permissibleMaxFDP)}</td></tr>`:'');
-  }
-  S.effEnd = effLimit ? r.startU+(effLimit.hours*60+effLimit.minutes)*6e4 : null;
-  const overall = !r.limit ? 'danger' : (effEta.st);
-  h+=`<div style="border:1px solid ${col(overall)};border-radius:8px;padding:8px;margin-bottom:8px"><b style="color:${col(overall)}">${!r.limit?'NOT ALLOWED':effEta.txt}</b> ${r.limit?'· '+effEta.disp:''}</div><div id="ftlCd" class="swNote" style="font-size:13px"></div>`;
-  h+=`<table><tr><td>Report</td><td>${ftlFmt(r.startWall)} ${d.startStn} (${ftlGmtTxt(r.startG)}${ftlIsDst(d.startStn,d.startYmd,d.startT,r.startG)?' summer time':''})</td></tr>
-    <tr><td>FDP end (last sector chocks-on)</td><td>${ftlFmt(inp.o.endWall)} ${d.endStn} (${ftlGmtTxt(r.endG)}${ftlIsDst(d.endStn,d.endYmd,d.endT,r.endG)?' summer time':''})${d.legs.length>d.ops.length?' · trailing PS excluded':''}</td></tr>
-    <tr><td>Actual FDP</td><td><b>${ftlHMs(r.dutyH,r.dutyM)}</b></td></tr>
-    <tr><td>FDP limit</td><td>${r.limit?'<b>'+ftlHMs(r.limit.hours,r.limit.minutes)+'</b> <span style="color:'+col(r.ok?'ok':'danger')+'">'+(r.ok?'within limit':'exceeds limit')+'</span>':'—'}</td></tr>
-    <tr><td>Table</td><td>${r.ref} · ${tech?'tech':'cabin'} crew · ${r.sectors} sector${r.sectors>1?'s':''} counted</td></tr>${r.special?`<tr><td>Special condition</td><td>${r.special}</td></tr>`:''}
-    ${r.limit?`<tr><td>Latest allowed arrival</td><td><b>${r.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${r.eta.origin} ${ftlGmtTxt(r.startG)} · ${r.eta.utc} UTC<br><span style="color:${col(r.eta.st)}">${r.eta.disp} – ${r.eta.txt}</span></td></tr>`:''}${extra}</table>`;
+function ftlHomeStandby(o, r, sb, short){
+  const g0=ftlGmt(sb.stn||'KUL',sb.ymd,sb.t), g=g0!=null?g0:o.startG, sW=ftlWall(sb.ymd,sb.t), sU=sW-g*36e5, standbyH=(r.startU-sU)/36e5;
+  if(standbyH<0) return null;
+  const rep=r, sbc=ftlCalc({...o,startWall:sW,startG:g});
+  let rule, L;
+  if(short){ rule='Home standby called with 2 hours notice or less (22:00–08:00): FDP starts at the reporting time'; L=rep; }
+  else if(rep.limit && sbc.limit && rep.limitDec<sbc.limitDec){ rule='The reporting time falls in a more limiting time band'; L=rep; }
+  else { rule='The standby start time determines the FDP limit'; L=sbc.limit?sbc:rep; }
+  if(!L.limit) return {noLimit:true, standbyH, rule};
+  const maxFDP=L.limitDec, caseT=standbyH<6?'A':'B', allowed=caseT==='A'?standbyH+maxFDP:maxFDP+6;
+  const mins=Math.round(allowed*60), endU=r.startU+r.dutyDec*36e5, total=(endU-sU)/36e5;
+  const eta=ftlEta({startU:sU,plannedU:endU,endG:o.endG,startG:g},{hours:Math.floor(mins/60),minutes:mins%60});
+  const exceedsMax=standbyH>12, exceedsAllowed=total>allowed+1e-9;
+  return {standbyH, caseT, maxFDP, allowed, eta, total, rule, sW, sU, exceedsMax, exceedsAllowed, status:(exceedsMax||exceedsAllowed)?'danger':eta.st};
+}
+function ftlAccBlock(r,S,tech,col){
+  let h='';
   const a=r.acc;
   h+=`<h4 style="margin:12px 0 4px">Acclimatisation</h4><div style="color:${a.assumed?'var(--warn)':col(a.status)}">${a.message}</div>`;
   if(!a.assumed){ h+=`<div class="swNote">Rest before duty ${ftlHM(a.restHours)} · valid night periods ${a.validNightPeriods}${a.exempt?' · last departure station within 2h of today\'s departure station time':''}${S.prev==='auto'&&S.autoLast?' · from '+S.autoLast.src:S.prev==='manual'?' · from '+S.manual.src:''}</div>`; if(a.nightPeriods.length) h+='<div class="swNote">'+a.nightPeriods.map(n=>`${n.date}: ${ftlHM(n.hours)} ${n.valid?'✅':'✖'}`).join(' · ')+'</div>'; }
@@ -2583,6 +2615,57 @@ function ftlRender(){
     <div class="g2"><input type="date" id="ftArrD"><input type="time" id="ftArrT"><input id="ftDepStn" placeholder="Departed from (e.g. SIN)" maxlength="3"><input id="ftArrStn" placeholder="Arrived at (e.g. KUL)" maxlength="3"></div>
     ${tech?'<select id="ftAc"><option value="737">B737 (30 min post-flight)</option><option value="WB">A330 / A350 (45 min post-flight)</option></select>':''}
     <div class="swRow"><button onclick="ftlApplyManual()">Use this</button><label class="ftBtn">Upload last month's roster<input type="file" accept=".xlsx,.xls" style="display:none" onchange="ftlLoadPrev(this.files[0])"></label>${S.autoLast&&S.prev!=='auto'?'<button onclick="ftlSet(\'prev\',\'auto\')">Use roster</button>':''}</div>`;
+  return h;
+}
+function ftlRender(){
+  clearInterval(FTL_TIMER); const S=FTL_S, d=S.duty, tech=isPilot(), sb=d.standby;
+  const col=s=>s==='ok'?'var(--accent)':s==='warning'?'var(--warn)':'var(--err)';
+  const legsTxt=d.legs.map(l=>l.item+' '+l.depStn+'-'+l.arrStn+(l.work==='PS'?' (PS)':'')).join(', ');
+  let h=`<div class="ft"><h3 style="margin:0 0 4px">${d.standbyOnly?'Standby check':'FTL check'}</h3><div class="swNote" style="margin:0 0 8px">${ymdToLabel(d.startYmd)} · ${sb&&!d.standbyOnly?sb.item+' ('+sb.type+' standby) → ':''}${legsTxt}</div>`;
+  const inp=ftlInputs();
+  if(inp.err){ h+=`<div style="color:var(--err)">${inp.err}</div><div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`; openSwapModal(h); return; }
+  const r=ftlCalc(inp.o); S.r=r; const rel=d.standbyOnly?null:ftlReliefFor(r);
+  const hs=(sb && sb.type==='home' && !d.standbyOnly) ? ftlHomeStandby(inp.o,r,sb,S.short) : null;
+  let effLimit=r.limit, effEta=r.eta, extra='';
+  if(hs && !hs.noLimit){ effEta=hs.eta; effLimit=null; }
+  else if(rel && rel.applicable && rel.scheduledMaxFDP){
+    const x=rel.scheduledMaxFDP, L={hours:Math.floor(x+1e-9),minutes:Math.round((x-Math.floor(x+1e-9))*60)}; effLimit=L; effEta=ftlEta(r,L);
+    extra=`<tr><td>With in-flight relief</td><td><b>${ftlHMs(L.hours,L.minutes)}</b> → latest arrival <b>${effEta.dest}</b> (${ftlGmtTxt(r.endG)}) · ${effEta.disp} <span style="color:${col(effEta.st)}">${effEta.txt}</span></td></tr>`
+      +(rel.permissibleMaxFDP?`<tr><td>With PIC discretion</td><td>up to ${ftlHM(rel.permissibleMaxFDP)}</td></tr>`:'');
+  }
+  S.effEnd = d.standbyOnly ? null : hs&&!hs.noLimit ? hs.eta.lastU : (effLimit ? r.startU+(effLimit.hours*60+effLimit.minutes)*6e4 : null);
+  const dst=(stn,y,t,g)=>ftlIsDst(stn,y,t,g)?' summer time':'';
+  if(d.standbyOnly){
+    const dur=(ftlWall(d.endYmd,d.endT)-ftlWall(d.startYmd,d.startT))/36e5;
+    h+=`<div style="border:1px solid ${col(r.acc.isAcclimatized?'ok':'warning')};border-radius:8px;padding:8px;margin-bottom:8px"><b>${sb.type==='airport'?'Airport':'Home'} standby</b> · not called up</div>
+      <table><tr><td>Standby</td><td>${sb.item} · ${ftlFmt(r.startWall)} ${d.startStn} (${ftlGmtTxt(r.startG)}${dst(d.startStn,d.startYmd,d.startT,r.startG)})</td></tr>
+      <tr><td>Standby ended</td><td>${ftlFmt(inp.o.endWall)} · ${ftlHM(Math.max(0,dur))}${sb.type==='home'&&dur>12?' <b style="color:var(--err)">exceeds the 12h maximum standby</b>':''}</td></tr></table>`;
+  } else {
+    const overall = !r.limit&&!hs ? 'danger' : hs ? (hs.noLimit?'danger':hs.status) : effEta.st;
+    h+=`<div style="border:1px solid ${col(overall)};border-radius:8px;padding:8px;margin-bottom:8px"><b style="color:${col(overall)}">${hs&&hs.noLimit?'NO FDP LIMIT FOUND':!r.limit&&!hs?'NOT ALLOWED':hs&&(hs.exceedsMax||hs.exceedsAllowed)?'EXCEEDED':effEta.txt}</b> ${effEta?'· '+effEta.disp:''}</div><div id="ftlCd" class="swNote" style="font-size:13px"></div>`;
+    h+=`<table>`;
+    if(inp.air) h+=`<tr><td>Airport standby start (FDP starts)</td><td><b>${ftlFmt(r.startWall)}</b> ${inp.sStn} (${ftlGmtTxt(r.startG)}${dst(inp.sStn,inp.sYmd,inp.sT,r.startG)}) · ${sb.item}</td></tr><tr><td>Reported for the flight</td><td>${d.startYmd.slice(8)} ${MON3[+d.startYmd.slice(5,7)-1]} ${d.startT} ${d.startStn}</td></tr>`;
+    else h+=`<tr><td>Report</td><td>${ftlFmt(r.startWall)} ${d.startStn} (${ftlGmtTxt(r.startG)}${dst(d.startStn,d.startYmd,d.startT,r.startG)})</td></tr>`;
+    h+=`<tr><td>FDP end (last sector chocks-on)</td><td>${ftlFmt(inp.o.endWall)} ${d.endStn} (${ftlGmtTxt(r.endG)}${dst(d.endStn,d.endYmd,d.endT,r.endG)})${d.legs.length>d.ops.length?' · trailing PS excluded':''}</td></tr>
+      <tr><td>Actual FDP</td><td><b>${ftlHMs(r.dutyH,r.dutyM)}</b></td></tr>`;
+    if(!hs) h+=`<tr><td>FDP limit</td><td>${r.limit?'<b>'+ftlHMs(r.limit.hours,r.limit.minutes)+'</b> <span style="color:'+col(r.ok?'ok':'danger')+'">'+(r.ok?'within limit':'exceeds limit')+'</span>':'—'}</td></tr>`;
+    h+=`<tr><td>Table</td><td>${r.ref} · ${tech?'tech':'cabin'} crew · ${r.sectors} sector${r.sectors>1?'s':''} counted</td></tr>${r.special?`<tr><td>Special condition</td><td>${r.special}</td></tr>`:''}`;
+    if(!hs && r.limit) h+=`<tr><td>Latest allowed arrival</td><td><b>${r.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${r.eta.origin} ${ftlGmtTxt(r.startG)} · ${r.eta.utc} UTC<br><span style="color:${col(r.eta.st)}">${r.eta.disp} – ${r.eta.txt}</span></td></tr>`;
+    h+=extra+`</table>`;
+    if(sb && sb.type==='home'){
+      h+=`<h4 style="margin:12px 0 4px">Home standby (${sb.item})</h4><label><input type="checkbox" ${S.short?'checked':''} onchange="ftlSet('short',this.checked)"> Called with 2 hours notice or less, between 22:00 and 08:00</label>`;
+      if(hs && hs.noLimit) h+=`<div style="color:var(--err)">No FDP limit applies to this duty, so the standby calculation cannot be done.</div>`;
+      else if(hs) h+=`<table><tr><td>Standby start</td><td>${ftlFmt(hs.sW)} · standby time <b>${ftlHM(hs.standbyH)}</b>${hs.exceedsMax?' <b style="color:var(--err)">exceeds 12h maximum standby</b>':''}</td></tr>
+        <tr><td>Case</td><td><b>${hs.caseT}</b> – ${hs.caseT==='A'?'standby under 6 hours':'standby 6 hours or more'}</td></tr>
+        <tr><td>FDP limit based on</td><td>${hs.rule}</td></tr>
+        <tr><td>Max FDP</td><td>${ftlHMs(Math.floor(hs.maxFDP+1e-9),Math.round((hs.maxFDP-Math.floor(hs.maxFDP+1e-9))*60))}</td></tr>
+        <tr><td>Allowed total duty</td><td>${hs.caseT==='A'?'standby time + max FDP':'max FDP + 6h'} = <b>${ftlHM(hs.allowed)}</b></td></tr>
+        <tr><td>Total duty (standby start to arrival)</td><td>${ftlHM(hs.total)} <span style="color:${col(hs.exceedsAllowed?'danger':'ok')}">${hs.exceedsAllowed?'exceeds allowed duty':'within allowed duty'}</span></td></tr>
+        <tr><td>Latest allowed arrival</td><td><b>${hs.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${hs.eta.origin} ${ftlGmtTxt(hs.sU?ftlGmt(sb.stn||'KUL',sb.ymd,sb.t)||r.startG:r.startG)} · ${hs.eta.utc} UTC<br><span style="color:${col(hs.eta.st)}">${hs.eta.disp} – ${hs.eta.txt}</span></td></tr></table>`;
+    }
+  }
+  h+=ftlAccBlock(r,S,tech,col);
+  if(!d.standbyOnly){
   const R=S.relief, chk=(p,v)=>`onchange="ftlSet('${p}',this.checked)" ${v?'checked':''}`, rad=(p,val,cur,t)=>`<label><input type="radio" name="${p}" ${cur===val?'checked':''} onchange="ftlSet('${p}','${val}')"> ${t}</label>`;
   h+=`<h4 style="margin:12px 0 4px">In-flight relief (7.5.10 / 7.5.18)</h4><label><input type="checkbox" ${chk('relief.on',R.on)}> Augmented crew with in-flight rest is used</label>`;
   if(R.on){
@@ -2595,6 +2678,7 @@ function ftlRender(){
     if(rel) h+=`<div class="swNote" style="margin-top:6px">${rel.noExtension?'<b style="color:var(--err)">'+(rel.reason||'')+'</b><br>':''}${rel.notes.join('<br>')}</div>`;
   } else h+='<div class="swNote">LHR/CDG pilot duties are usually 4-crew – tick the box if relief applies.</div>';
   h+=`<div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`;
+  } else h+=`<div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`;
   openSwapModal(h);
   if(S.manual){ ['ftArrD','ftArrT'].forEach(()=>{}); }
   const tick=()=>{ const el=document.getElementById('ftlCd'); if(!el){ clearInterval(FTL_TIMER); return; }
