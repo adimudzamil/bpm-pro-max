@@ -90,6 +90,9 @@
   table{border-collapse:collapse;font-size:9.5px;letter-spacing:-0.1px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
   th,td{padding:2px 4px;border-bottom:1px solid var(--line);text-align:left;font-weight:500;white-space:nowrap;vertical-align:top;color:var(--text)}
   th{color:var(--text);font-weight:700;position:sticky;top:0;background:var(--panel2);white-space:normal;line-height:1.15;vertical-align:bottom;max-width:58px}
+  body.ftlmode #outBody tr[data-k]{cursor:pointer}
+  .ft table{width:100%;font-size:12px;border-collapse:collapse} .ft td{padding:4px;border-bottom:1px solid var(--line);vertical-align:top} .ft td:first-child{color:var(--dim);width:34%}
+  .ft .g2{display:grid;grid-template-columns:1fr 1fr;gap:6px} .ft input,.ft select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px;font-size:12.5px;margin:3px 0} .ft input[type=radio],.ft input[type=checkbox]{width:auto} .ft h4{font-size:13px;color:var(--accent)} .ftBtn{border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:12.5px}
   tr.swp td{background:rgba(198,255,61,.25)!important}
   body.swapmode #outBody tr[data-k]{cursor:pointer}
   #swapBar input,#swapBar select,#swapModal input,#swapModal textarea{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px;font-family:var(--mono);font-size:12.5px;margin:3px 0}
@@ -455,9 +458,11 @@
     <button onclick="openColumnsModal()">Columns</button>
     <button onclick="exportPNG()">Image</button>
     <button onclick="toggleSwap()">Mutual swap</button>
+    <button onclick="toggleFtl()">FTL</button>
     <button class="primary" onclick="exportPDF()">Print / PDF</button>
     <span style="align-self:center;color:var(--warn);font-size:10.5px">↳ in the print dialog, set orientation to Portrait, check for fit whenever you edit columns before using image button to download.</span>
   </div>
+  <div id="ftlBar" style="display:none;margin:8px 0;padding:10px;border:1px solid var(--accent-dim);border-radius:10px;background:var(--panel)"><span class="swNote">FTL mode – tap a flight to check the FTL of its duty.</span> <button onclick="toggleFtl()">Close</button></div>
   <div id="swapBar" style="display:none;margin:8px 0;padding:10px;border:1px solid var(--accent-dim);border-radius:10px;background:var(--panel)">
     <div class="swNote" style="margin-top:0">Tap a flight to select its whole pairing; tap a selected row to untick it. Off days are selected one by one. Selected rows: <b id="swapCount">0</b></div>
     <div class="g"><input id="swName" placeholder="Name"><input id="swStaff" placeholder="Staff no"><input id="swFleet" placeholder="Fleet"><input id="swRank" placeholder="Rank (e.g. LS, FS, CAPT)"><input id="swNote" placeholder="Looking for (optional)"></div>
@@ -564,7 +569,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.12· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.15· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -1950,6 +1955,7 @@ function swapRowText(r){
   return {a: clean(r.item+(route?' '+route:'')), t};
 }
 function toggleSwap(){
+  if(!SWAP_ON && FTL_ON) toggleFtl();
   SWAP_ON = !SWAP_ON; document.body.classList.toggle('swapmode', SWAP_ON);
   document.getElementById('swapBar').style.display = SWAP_ON ? 'block' : 'none';
   if(SWAP_ON){
@@ -2005,26 +2011,58 @@ function parseSwapPayload(s){
 }
 function swapQR(text){ qrcode.stringToBytes = qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8'] || qrcode.stringToBytes; const q=qrcode(0,'L'); q.addData(text,'Byte'); q.make(); return q; }
 
-function drawSwapCard(p, al){
-  const W=1080, pad=48, rowH=58, qrPx=p.rows.length<=6?640:1000, mono='"DM Mono",ui-monospace,Menlo,Consolas,monospace';
-  const q=swapQR(swapPayload(p)), n=q.getModuleCount();
+// ---- Link in the QR: opening it (phone camera) loads the card straight into Fill swap form ----
+const SWAP_BASE = 'https://adimudzamil.github.io/bpm-pro-max/roster-parser/index.html';
+const toB64u = u => btoa(String.fromCharCode(...u)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const fromB64u = t => Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')), c=>c.charCodeAt(0));
+const swapPipe = async (u8, S) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new S('deflate-raw'))).arrayBuffer());
+async function swapLink(p){
+  let data=new TextEncoder().encode(swapPayload(p)), tag='r';
+  if(window.CompressionStream){ try{ data=await swapPipe(data,CompressionStream); tag='z'; }catch(e){} }
+  return SWAP_BASE+'#swap='+tag+'.'+toB64u(data);
+}
+async function swapFromLink(u){
+  const m=/#swap=([zr])\.([A-Za-z0-9_-]+)/.exec(u); if(!m) return null;
+  let d=fromB64u(m[2]); if(m[1]==='z') d=await swapPipe(d,DecompressionStream);
+  return parseSwapPayload(new TextDecoder().decode(d));
+}
+const swapMine = () => { try{ return JSON.parse(localStorage.getItem('rosterParserMyCard')||'null'); }catch(e){ return null; } };
+const swapInboxLoad = () => { try{ return JSON.parse(localStorage.getItem('rosterParserSwapInbox')||'[]').filter(Boolean); }catch(e){ return []; } };
+const swapInboxSave = () => localStorage.setItem('rosterParserSwapInbox', JSON.stringify(SWAP_CARDS.filter(Boolean)));
+function swapAddCard(c){
+  if(!c) return;
+  const i=SWAP_CARDS.findIndex(x=>x && x.s && x.s===c.s);
+  if(i>=0) SWAP_CARDS[i]=c; else SWAP_CARDS.push(c);
+  SWAP_CARDS=SWAP_CARDS.filter(Boolean).slice(-2);
+  const mine=swapMine(); if(mine && SWAP_CARDS.length===2 && SWAP_CARDS[1].s===mine.s) SWAP_CARDS.reverse();
+  swapInboxSave();
+}
+
+function drawSwapCard(p, al, link){
+  const W=1080, pad=48, many=p.rows.length>16, rowH=many?46:58, fs=many?26:32, mono='"DM Mono",ui-monospace,Menlo,Consolas,monospace';
+  const q=swapQR(link), n=q.getModuleCount();
   const alH = al ? 100+al.lines.length*46+80 : 0, noteH = p.note ? 96 : 0;
-  const H = 260 + p.rows.length*rowH + 30 + alH + noteH + qrPx + 230;
+  const base = 260 + p.rows.length*rowH + 30 + alH + noteH + 20 + 80 + 48 + 190;
+  // QR size: big enough that each square is still ~4px after WhatsApp shrinks the long edge to 1600px
+  const mMax=Math.floor(1000/n); let m=mMax;
+  for(let t=5;t<=mMax;t++){ if(t*Math.min(1,1600/(base+t*n))>=4){ m=t; break; } }
+  m=Math.min(mMax, Math.max(m, Math.ceil(480/n)));
+  const qrPx=m*n, H=base+qrPx;
   const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d');
   x.fillStyle='#0b0c0e'; x.fillRect(0,0,W,H);
   const T=(t,px,py,font,col,al2)=>{ x.font=font; x.fillStyle=col; x.textAlign=al2||'left'; x.textBaseline='alphabetic'; x.fillText(t,px,py); };
   T('MUTUAL SWAP', pad, 92, '700 56px '+mono, '#c6ff3d');
-  { let fs=44; x.font='600 '+fs+'px '+mono; while(x.measureText(p.n||'').width>W-2*pad && fs>20){ fs-=2; x.font='600 '+fs+'px '+mono; } T(p.n||'—', pad, 158, '600 '+fs+'px '+mono, '#f2f3f5'); }
+  { let f=44; x.font='600 '+f+'px '+mono; while(x.measureText(p.n||'').width>W-2*pad && f>20){ f-=2; x.font='600 '+f+'px '+mono; } T(p.n||'—', pad, 158, '600 '+f+'px '+mono, '#f2f3f5'); }
   T([p.r?'RANK '+p.r:'', 'Staff '+(p.s||'—'), p.f?'Fleet '+p.f:''].filter(Boolean).join('  ·  '), pad, 206, '400 32px '+mono, '#aeb4bb');
   let y=250; x.fillStyle='#2a2e33'; x.fillRect(pad,y,W-2*pad,2);
   const DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   for(const r of p.rows){
     const [dd,mm,yy]=r.d.split('/').map(Number), dt=new Date(2000+yy,mm-1,dd), off=/^(D|DO\d*|AL|EL|MCH)$/.test(r.a);
-    y+=rowH; const col = off ? '#aeb4bb' : '#f2f3f5';
-    T(DOW[dt.getDay()]+' '+String(dd).padStart(2,'0')+' '+MON[mm-1], pad, y-16, '600 32px '+mono, '#c6ff3d');
-    T(off ? r.a+'  (OFF)' : r.a, pad+290, y-16, '500 32px '+mono, col);
-    if(r.c) T(r.c, 690, y-16, '400 28px '+mono, '#7a934f');
-    if(r.t) T(r.t, W-pad, y-16, '400 32px '+mono, '#aeb4bb', 'right');
+    y+=rowH; const col = off ? '#aeb4bb' : '#f2f3f5', by=y-Math.round(rowH*.28);
+    T(DOW[dt.getDay()]+' '+String(dd).padStart(2,'0')+' '+MON[mm-1], pad, by, '600 '+fs+'px '+mono, '#c6ff3d');
+    T(off ? r.a+'  (OFF)' : r.a, pad+290, by, '500 '+fs+'px '+mono, col);
+    if(r.c) T(r.c, 690, by, '400 '+(fs-4)+'px '+mono, '#aeb4bb');
+    if(r.t) T(r.t, W-pad, by, '400 '+fs+'px '+mono, '#aeb4bb', 'right');
     x.fillStyle='#1b1e22'; x.fillRect(pad,y,W-2*pad,1);
   }
   y+=30;
@@ -2036,16 +2074,17 @@ function drawSwapCard(p, al){
     y+=alH;
   }
   if(p.note){ T('Looking for: '+p.note, pad, y+50, '500 32px '+mono, '#ffb454'); y+=noteH; }
-  const box=qrPx+48, bx=(W-box)/2; y+=20;
-  x.fillStyle='#fff'; x.fillRect(bx,y,box,box);
-  const m=Math.floor(qrPx/n), off=(box-m*n)/2; x.fillStyle='#000';
-  for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+off+k*m, y+off+r*m, m, m);
-  T('Scan in Roster Parser › Mutual swap › Fill swap form', W/2, y+box+60, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.12 · by 2100551', W/2, y+box+104, '400 22px '+mono, '#7a934f','center');
+  y+=20; T('SWAP CODE', W/2, y+44, '700 40px '+mono, '#c6ff3d','center'); y+=80;
+  const box=qrPx+48, bx=(W-box)/2;
+  x.fillStyle='#fff'; x.fillRect(bx,y,box,box); x.fillStyle='#000';
+  for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+24+k*m, y+24+r*m, m, m);
+  T('Scan with your phone camera to open it in Roster Parser,', W/2, y+box+48, '400 26px '+mono, '#aeb4bb','center');
+  T('or upload this image in Mutual swap › Fill swap form', W/2, y+box+84, '400 26px '+mono, '#aeb4bb','center');
+  T('Roster Parser v4.15 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
-function makeSwapCard(){
+async function makeSwapCard(){
   const sel=swapSelection();
   if(!sel.length){ log('Tap some flights or off days first.','warn'); return; }
   if(!swRank.value.trim()){ log('Enter your rank – swaps are only possible with the same rank.','warn'); swRank.focus(); return; }
@@ -2053,8 +2092,9 @@ function makeSwapCard(){
   const p={n:swName.value.trim().toUpperCase(), s:swStaff.value.trim(), f:swFleet.value.trim().toUpperCase(), r:swRank.value.trim().toUpperCase(), note:swNote.value.trim(),
     rows: sel.map(x=>{const t=swapRowText(x.r); return {d:ddmmyy(x.day.key), a:t.a, t:t.t, c:clean(x.r.ac)};})};
   localStorage.setItem('rosterParserSwapProfile', JSON.stringify({n:p.n,s:p.s,f:p.f,r:p.r}));
+  localStorage.setItem('rosterParserMyCard', JSON.stringify(p));
   const al = swAllow.checked ? swapAllowance(sel) : null;
-  const cv = drawSwapCard(p, al);
+  const cv = drawSwapCard(p, al, await swapLink(p));
   openSwapModal(`<h3 style="margin:0 0 8px">Swap card</h3><img id="swapImg" style="width:100%;border-radius:8px" src="${cv.toDataURL('image/png')}">
     <div class="swRow"><button class="primary" onclick="swapShareCard()">Share card</button><button onclick="swapSaveCard()">Save PNG</button><button onclick="closeSwapModal()">Close</button></div>`);
   window.SWAP_CARD_CANVAS = cv;
@@ -2074,20 +2114,22 @@ function openSwapModal(html){
   if(!m){ m=document.createElement('div'); m.id='swapModal'; document.body.appendChild(m); }
   m.innerHTML='<div class="swBox">'+html+'</div>'; m.style.display='block';
 }
-function closeSwapModal(){ const m=document.getElementById('swapModal'); if(m) m.style.display='none'; }
+function closeSwapModal(){ clearInterval(FTL_TIMER); const m=document.getElementById('swapModal'); if(m) m.style.display='none'; }
 
 // ---- Fill the mutual swap form from two cards ----
 function openSwapForm(){
-  SWAP_CARDS=[];
+  SWAP_CARDS=swapInboxLoad();
   const t=new Date(); const today=String(t.getDate()).padStart(2,'0')+'/'+String(t.getMonth()+1).padStart(2,'0')+'/'+String(t.getFullYear()).slice(2);
   openSwapModal(`<h3 style="margin:0 0 8px">Fill mutual swap form</h3>
-    <div class="swNote">Choose the two swap cards (images). The first one is the requesting crew.</div>
+    <div class="swNote">You need two cards. Scan a card's QR with your phone camera, or upload its image. The first card is the requesting crew.</div>
+    <div class="swRow" style="margin:0 0 6px"><button onclick="swapUseMine()">Use my card</button><button onclick="swapClearCards()">Clear cards</button></div>
     <input type="file" id="swFiles" accept="image/*" multiple onchange="swapLoadCards(this.files)">
     <div id="swCardInfo" class="swNote"></div>
     <label>Date request</label><input id="swDate" value="${today}">
     <label>Reason for swap</label><textarea id="swReason" rows="3"></textarea>
     <div class="swRow"><button onclick="swapFlip()">⇄ Swap sides</button><button class="primary" onclick="swapMakeForm()">Create form</button><button onclick="closeSwapModal()">Close</button></div>
     <div id="swOut"></div>`);
+  swapShowCards();
 }
 function loadScriptOnce(url){ return new Promise(res=>{ const e=document.createElement('script'); e.src=url; e.onload=()=>res(true); e.onerror=()=>res(false); document.head.appendChild(e); }); }
 async function readQR(cv){
@@ -2106,21 +2148,38 @@ async function decodeCardFile(file){
     c.width=Math.round(bmp.width*sc); c.height=Math.round(bmp.height*sc);
     c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
     const t=await readQR(c);
+    if(t && t.indexOf('#swap=')>=0) return await swapFromLink(t);
     if(t && /^MS[12]\|/.test(t)) return parseSwapPayload(t);
   }
   return null;
 }
 async function swapLoadCards(files){
-  SWAP_CARDS=[]; const info=document.getElementById('swCardInfo'); info.textContent='Reading…';
-  for(const f of Array.from(files).slice(0,2)){ try{ SWAP_CARDS.push(await decodeCardFile(f)); }catch(e){ SWAP_CARDS.push(null); info.innerHTML='<div style="color:var(--err)">⚠ '+(e.message==='reader'?'The QR reader could not be loaded. Check your internet connection and try again.':'Could not open the image: '+e.message)+'</div>'; return; } }
+  const info=document.getElementById('swCardInfo'); info.textContent='Reading…'; let fails=0, err='';
+  for(const f of Array.from(files).slice(0,2)){
+    try{ const c=await decodeCardFile(f); if(c) swapAddCard(c); else fails++; }
+    catch(e){ err = e.message==='reader' ? 'The QR reader could not be loaded. Check your internet connection and try again.' : 'Could not open the image: '+e.message; break; }
+  }
   swapShowCards();
+  if(err) info.innerHTML+='<div style="color:var(--err)">⚠ '+err+'</div>';
+  else if(fails) info.innerHTML+='<div style="color:var(--err)">⚠ '+fails+' image(s) had no swap QR. Use the original card image (not a screenshot of a small preview).</div>';
+  document.getElementById('swFiles').value='';
 }
 function swapShowCards(){
   const lab=['Requesting','Consenting'];
-  document.getElementById('swCardInfo').innerHTML = SWAP_CARDS.map((c,i)=> c ? `<div>✅ ${lab[i]}: <b>${c.n}</b> (${c.s}${c.f?', '+c.f:''}) · rank <b>${c.r||'?'}</b> – ${c.rows.length} rows</div>` : `<div style="color:var(--err)">⚠ Card ${i+1}: no swap QR found. Send/save the original image (not a screenshot of a small preview).</div>`).join('') + (SWAP_CARDS.length<2?'<div>Select two cards.</div>':'');
+  document.getElementById('swCardInfo').innerHTML = SWAP_CARDS.map((c,i)=> `<div>✅ ${lab[i]}: <b>${c.n}</b> (${c.s}${c.f?', '+c.f:''}) · rank <b>${c.r||'?'}</b> – ${c.rows.length} rows</div>`).join('') + (SWAP_CARDS.length<2?`<div>${SWAP_CARDS.length?'Add the other card.':'No cards yet.'}</div>`:'');
 }
+function swapUseMine(){ const m=swapMine(); if(!m){ document.getElementById('swCardInfo').innerHTML+='<div style="color:var(--err)">No card of yours yet – make one with Mutual swap › Make card.</div>'; return; } swapAddCard(m); swapShowCards(); }
+function swapClearCards(){ SWAP_CARDS=[]; swapInboxSave(); swapShowCards(); }
 const sameRank = (a,b) => a===b || (!!rankToGrade(a) && rankToGrade(a)===rankToGrade(b));
-function swapFlip(){ SWAP_CARDS.reverse(); swapShowCards(); }
+function swapFlip(){ SWAP_CARDS.reverse(); swapInboxSave(); swapShowCards(); }
+// A scanned QR opens the app at  #swap=...  : load that card into the form
+async function swapHandleHash(){
+  if(location.hash.indexOf('#swap=')!==0) return;
+  const c=await swapFromLink(location.href).catch(()=>null);
+  history.replaceState(null,'',location.pathname+location.search);
+  openSwapForm(); if(c){ swapAddCard(c); swapShowCards(); } else document.getElementById('swCardInfo').innerHTML+='<div style="color:var(--err)">⚠ That swap link could not be read.</div>';
+}
+window.addEventListener('load',swapHandleHash); window.addEventListener('hashchange',swapHandleHash);
 
 const SWAP_GRID = {top0:174.2, rowH:12.74, maxRows:31, L:{d:97,a:167,t:275}, R:{d:337,a:406,t:518}, w:{d:62,a:103,t:56}};
 async function buildSwapPdf(A,B,dateReq,reason){
@@ -2202,6 +2261,348 @@ async function swapDownloadPng(){
 function swapMailto(){
   const A=SWAP_CARDS[0], sub='Mutual Swap Request - '+A.n+' ('+A.s+')';
   location.href='mailto:'+SWAP_EMAIL+'?subject='+encodeURIComponent(sub)+'&body='+encodeURIComponent('Dear Sir/Madam,\n\nPlease find the attached mutual swap form.\n\nThank you.\n'+A.n+' ('+A.s+')');
+}
+
+// ===================== FTL (ported from adimudzamil.github.io/ftl) =====================
+        const FTL_LIMITS = {
+            acclimatized: {
+                '0600-0759': {
+                    cabin: [{ hours: 14, minutes: 0 }, { hours: 13, minutes: 15 }, { hours: 12, minutes: 30 }, { hours: 11, minutes: 45 }, { hours: 11, minutes: 0 }, { hours: 10, minutes: 30 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }],
+                    tech: [{ hours: 13, minutes: 0 }, { hours: 12, minutes: 15 }, { hours: 11, minutes: 30 }, { hours: 10, minutes: 45 }, { hours: 10, minutes: 0 }, { hours: 9, minutes: 30 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }]
+                },
+                '0800-1259': {
+                    cabin: [{ hours: 15, minutes: 0 }, { hours: 14, minutes: 15 }, { hours: 13, minutes: 30 }, { hours: 12, minutes: 45 }, { hours: 12, minutes: 0 }, { hours: 11, minutes: 30 }, { hours: 11, minutes: 0 }, { hours: 10, minutes: 30 }],
+                    tech: [{ hours: 14, minutes: 0 }, { hours: 13, minutes: 15 }, { hours: 12, minutes: 30 }, { hours: 11, minutes: 45 }, { hours: 11, minutes: 0 }, { hours: 10, minutes: 30 }, { hours: 10, minutes: 0 }, { hours: 9, minutes: 30 }]
+                },
+                '1300-1759': {
+                    cabin: [{ hours: 14, minutes: 0 }, { hours: 13, minutes: 15 }, { hours: 12, minutes: 30 }, { hours: 11, minutes: 45 }, { hours: 11, minutes: 0 }, { hours: 10, minutes: 30 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }],
+                    tech: [{ hours: 13, minutes: 0 }, { hours: 12, minutes: 15 }, { hours: 11, minutes: 30 }, { hours: 10, minutes: 45 }, { hours: 10, minutes: 0 }, { hours: 9, minutes: 30 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }]
+                },
+                '1800-2159': {
+                    cabin: [{ hours: 13, minutes: 0 }, { hours: 12, minutes: 15 }, { hours: 11, minutes: 30 }, { hours: 10, minutes: 45 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }],
+                    tech: [{ hours: 12, minutes: 0 }, { hours: 11, minutes: 15 }, { hours: 10, minutes: 30 }, { hours: 9, minutes: 45 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }]
+                },
+                '2200-0559': {
+                    cabin: [{ hours: 12, minutes: 0 }, { hours: 11, minutes: 15 }, { hours: 10, minutes: 30 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }, { hours: 10, minutes: 0 }],
+                    tech: [{ hours: 11, minutes: 0 }, { hours: 10, minutes: 15 }, { hours: 9, minutes: 30 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }, { hours: 9, minutes: 0 }]
+                }
+            },
+            nonAcclimatized: {
+                'shortOrLongRest': {
+                    cabin: [{ hours: 14, minutes: 0 }, { hours: 13, minutes: 15 }, { hours: 12, minutes: 30 }, { hours: 11, minutes: 45 }],
+                    tech: [{ hours: 13, minutes: 0 }, { hours: 12, minutes: 15 }, { hours: 11, minutes: 30 }, { hours: 10, minutes: 45 }]
+                },
+                'mediumRest': {
+                    cabin: [{ hours: 12, minutes: 30 }, { hours: 12, minutes: 0 }, { hours: 11, minutes: 30 }, { hours: 10, minutes: 45 }],
+                    tech: [{ hours: 11, minutes: 30 }, { hours: 11, minutes: 0 }, { hours: 10, minutes: 30 }, { hours: 9, minutes: 45 }]
+                }
+            }
+        };
+        function ftlRelief(crewType, restType, totalRestHours, baseFdpHours, fourCrew, bunkAvailable, singleSector, plannedFdpHours) {
+            if (crewType === 'tech' && fourCrew && singleSector) {
+                if (!bunkAvailable) {
+                    return {
+                        rule: '7.5.18.1', applicable: false, noExtension: true,
+                        reason: 'Crew bunk must be available and operational (7.5.18.1 condition vi).',
+                        scheduledMaxFDP: null, permissibleMaxFDP: null, picDiscretion: null, extensionHours: 0,
+                        notes: ['⚠️ 4-crew variation cannot be applied — bunk not available/operational.', 'Revert to standard FDP limits.']
+                    };
+                }
+                return {
+                    rule: '7.5.18.1', applicable: true, noExtension: false,
+                    scheduledMaxFDP: 17.0, permissibleMaxFDP: 19.25, picDiscretion: 2.25,
+                    extensionHours: Math.max(0, 17.0 - baseFdpHours),
+                    notes: [
+                        '✅ 4-crew variation (7.5.18.1) applied.',
+                        '📋 Conditions: exactly 4 flight crew, single sector, bunk available & operational, no dispatch crew.',
+                        '🕐 Scheduled FDP maximum: 17h 00m',
+                        '🕐 Permissible FDP maximum (with PIC discretion): 19h 15m',
+                        '⚠️ PIC discretion (up to 2h 15m) is the captain\'s sole authority. Not routine.',
+                        '📅 Minimum 2 days off at home base on return.',
+                        '📖 Ref: MAB FOM 7.5.18.1'
+                    ]
+                };
+            }
+            if (totalRestHours < 3.0) {
+                return {
+                    rule: '7.5.10', applicable: false, noExtension: true,
+                    reason: `Total in-flight rest is ${ftlHM(totalRestHours)} — minimum 3h required.`,
+                    scheduledMaxFDP: null, permissibleMaxFDP: null, picDiscretion: null, extensionHours: 0,
+                    notes: ['❌ No FDP extension. Rest must total ≥ 3h (non-consecutive rest counts).', '📖 Ref: MAB FOM 7.5.10 para 4']
+                };
+            }
+            let extensionHours, hardCapHours, rule, is7518overlay = false;
+            if (restType === 'bunk') {
+                extensionHours = totalRestHours / 2;
+                hardCapHours = crewType === 'cabin' ? 19.0 : 18.0;
+                if (crewType === 'cabin' && singleSector && plannedFdpHours > 14.0) {
+                    hardCapHours = 18.0; is7518overlay = true; rule = '7.5.10 + 7.5.18.2';
+                } else { rule = '7.5.10'; }
+            } else {
+                extensionHours = totalRestHours / 3;
+                hardCapHours = crewType === 'cabin' ? 16.0 : 15.0;
+                rule = '7.5.10';
+            }
+            const rawExtended = baseFdpHours + extensionHours;
+            const scheduledMaxFDP = Math.min(rawExtended, hardCapHours);
+            let permissibleMaxFDP = null, picDiscretion = null;
+            if (is7518overlay) { permissibleMaxFDP = 20.25; picDiscretion = permissibleMaxFDP - scheduledMaxFDP; }
+            const notes = [
+                `✅ In-flight relief extension applied (Rule: ${rule}).`,
+                `🛌 Rest type: ${restType === 'bunk' ? 'Crew Bunk' : 'Seat (screened)'}`,
+                `⏱️ Total in-flight rest: ${ftlHM(totalRestHours)}`,
+                `📐 Extension formula: ${restType === 'bunk' ? '½ of rest' : '⅓ of rest'} = ${ftlHM(extensionHours)}`,
+                `📊 Base FDP: ${ftlHM(baseFdpHours)} + Extension: ${ftlHM(extensionHours)} = ${ftlHM(rawExtended)}`,
+                rawExtended > hardCapHours
+                    ? `🔴 Capped at maximum: ${ftlHM(hardCapHours)} (raw ${ftlHM(rawExtended)} exceeds cap)`
+                    : `🟢 Within cap (max ${ftlHM(hardCapHours)})`,
+                `🕐 Extended FDP limit: ${ftlHM(scheduledMaxFDP)}`,
+            ];
+            if (is7518overlay) {
+                notes.push(`📋 7.5.18.2: Cabin crew, single sector, planned FDP >14h.`);
+                notes.push(`🕐 With PIC discretion: up to ${ftlHM(permissibleMaxFDP)} absolute maximum.`);
+                notes.push(`⚠️ PIC discretion is captain's sole authority. Min in-flight rest 3h must be granted.`);
+                notes.push(`📅 Minimum 1 day off at home base on return.`);
+                notes.push(`📖 Ref: MAB FOM 7.5.10 (Table 7.5.10(2)) + 7.5.18.2`);
+            } else {
+                notes.push(`📖 Ref: MAB FOM 7.5.10 (Table ${crewType === 'cabin' ? '7.5.10(2)' : '7.5.10(1)'})`);
+            }
+            return { rule, applicable: true, noExtension: false, extensionHours, scheduledMaxFDP, permissibleMaxFDP, picDiscretion, is7518overlay, notes };
+        }
+
+        function ftlHM(decH) {
+            const h = Math.floor(decH), m = Math.round((decH - h) * 60);
+            return m > 0 ? `${h}h ${m}m` : `${h}h`;
+        }
+const FTL_TZ = {"KUL":"Asia/Kuala_Lumpur","BWN":"Asia/Brunei","PNH":"Asia/Phnom_Penh","SAI":"Asia/Phnom_Penh","CGK":"Asia/Jakarta","SUB":"Asia/Jakarta","DPS":"Asia/Makassar","KNO":"Asia/Jakarta","UPG":"Asia/Makassar","RGN":"Asia/Yangon","MNL":"Asia/Manila","CEB":"Asia/Manila","SIN":"Asia/Singapore","BKK":"Asia/Bangkok","HKT":"Asia/Bangkok","CNX":"Asia/Bangkok","HAN":"Asia/Ho_Chi_Minh","SGN":"Asia/Ho_Chi_Minh","DAD":"Asia/Ho_Chi_Minh","PKX":"Asia/Shanghai","PVG":"Asia/Shanghai","CAN":"Asia/Shanghai","XMN":"Asia/Shanghai","WUH":"Asia/Shanghai","CGO":"Asia/Shanghai","NKG":"Asia/Shanghai","HAK":"Asia/Shanghai","CSX":"Asia/Shanghai","KMG":"Asia/Shanghai","HKG":"Asia/Hong_Kong","NRT":"Asia/Tokyo","KIX":"Asia/Tokyo","HND":"Asia/Tokyo","ICN":"Asia/Seoul","TPE":"Asia/Taipei","DAC":"Asia/Dhaka","DEL":"Asia/Kolkata","BOM":"Asia/Kolkata","MAA":"Asia/Kolkata","BLR":"Asia/Kolkata","HYD":"Asia/Kolkata","MLE":"Indian/Maldives","KTM":"Asia/Kathmandu","KHI":"Asia/Karachi","CMB":"Asia/Colombo","SYD":"Australia/Sydney","MEL":"Australia/Melbourne","PER":"Australia/Perth","BNE":"Australia/Brisbane","ADL":"Australia/Adelaide","AKL":"Pacific/Auckland","IKA":"Asia/Tehran","JED":"Asia/Riyadh","RUH":"Asia/Riyadh","DXB":"Asia/Dubai","DOH":"Asia/Qatar","LHR":"Europe/London","CDG":"Europe/Paris","AMS":"Europe/Amsterdam","IST":"Europe/Istanbul","BKI":"Asia/Kuala_Lumpur","KCH":"Asia/Kuala_Lumpur","LGK":"Asia/Kuala_Lumpur","MYY":"Asia/Kuala_Lumpur","PEN":"Asia/Kuala_Lumpur","JHB":"Asia/Kuala_Lumpur","SBW":"Asia/Kuala_Lumpur","MZV":"Asia/Kuala_Lumpur","LMN":"Asia/Kuala_Lumpur","BTU":"Asia/Kuala_Lumpur","KBR":"Asia/Kuala_Lumpur","TGG":"Asia/Kuala_Lumpur","AOR":"Asia/Kuala_Lumpur","LBU":"Asia/Kuala_Lumpur","SDK":"Asia/Kuala_Lumpur","TWU":"Asia/Kuala_Lumpur","LDU":"Asia/Kuala_Lumpur","SDJ":"Asia/Tokyo"};
+const FTL_AC = {"737":"Narrowbody","73H":"Narrowbody","7M8":"Narrowbody","738":"Narrowbody","332":"Widebody","333":"Widebody","339":"Widebody","350":"Widebody","359":"Widebody"};
+
+const FTL_BASE_GMT = 8, MON3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let FTL_ON = false, FTL_TIMER = null, FTL_S = null, FTL_PREV_DUTIES = null;
+const ftlWall = (d,t) => { const [y,m,dd]=d.split('-').map(Number), [h,mi]=String(t).replace(/[^\d:]/g,'').split(':').map(Number); return Date.UTC(y,m-1,dd,h,mi); };
+const ftlFmt = ms => { const d=new Date(ms); return String(d.getUTCDate()).padStart(2,'0')+' '+MON3[d.getUTCMonth()]+' '+String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0'); };
+const ftlGmtTxt = g => 'GMT'+(g<0?'-':'+')+String(Math.floor(Math.abs(g))).padStart(2,'0')+':'+String(Math.round((Math.abs(g)%1)*60)).padStart(2,'0');
+const ftlHMs = (h,m) => h+'h '+String(m).padStart(2,'0')+'m';
+// Exact GMT offset (summer time included) for a station at a local date/time, from the station's time zone.
+function ftlOffsetAt(tz, utcMs){
+  const p={}; new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'}).formatToParts(new Date(utcMs)).forEach(x=>p[x.type]=x.value);
+  return (Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second)-Math.floor(utcMs/1000)*1000)/36e5;
+}
+function ftlGmt(stn, ymd, hhmm){
+  const tz=FTL_TZ[stn];
+  if(!tz){ const u=JSON.parse(localStorage.getItem('rosterParserFtlGmt')||'{}'); return u[stn]!=null ? u[stn] : null; }
+  const W=ftlWall(ymd, hhmm||'12:00'); let off=ftlOffsetAt(tz,W);
+  for(let i=0;i<2;i++) off=ftlOffsetAt(tz,W-off*36e5);
+  return off;
+}
+function ftlIsDst(stn, ymd, hhmm, g){
+  const tz=FTL_TZ[stn]; if(!tz) return false; const y=+ymd.slice(0,4);
+  return g > Math.min(ftlOffsetAt(tz,Date.UTC(y,0,1)), ftlOffsetAt(tz,Date.UTC(y,6,1)));
+}
+function ftlNeedGmt(stn, ymd, hhmm){
+  const g=ftlGmt(stn,ymd,hhmm); if(g!=null) return g;
+  const v=parseFloat(prompt('GMT offset for '+stn+' (for example 9 or 5.5)?')); if(isNaN(v)) return null;
+  const u=JSON.parse(localStorage.getItem('rosterParserFtlGmt')||'{}'); u[stn]=v; localStorage.setItem('rosterParserFtlGmt',JSON.stringify(u)); return v;
+}
+// ---- engine: same rules and tables as the FTL website. Times are wall-clock at each station. ----
+function ftlBand(min){ return min>=360&&min<480?'0600-0759':min>=480&&min<780?'0800-1259':min>=780&&min<1080?'1300-1759':min>=1080&&min<1320?'1800-2159':'2200-0559'; }
+function ftlCalc(o){
+  const crew=o.crew, sU=o.startWall-o.startG*36e5, plannedU=o.endWall-o.endG*36e5; let eU=plannedU; if(eU<=sU) eU+=864e5;
+  const dutyMs=eU-sU, dH=Math.floor(dutyMs/36e5), dM=Math.floor(dutyMs%36e5/6e4), dutyDec=dH+dM/60;
+  let acc;
+  if(!o.last) acc={isAcclimatized:true, assumed:true, message:'Assumed acclimatised – no previous duty end given', restHours:null, validNightPeriods:0, nightPeriods:[]};
+  else{
+    const lastU=o.last.endWall-o.last.endG*36e5, restH=(sU-lastU)/36e5, exempt=Math.abs(o.last.depG-FTL_BASE_GMT)<=2;
+    let valid=0; const nights=[]; let cur=Math.floor(o.last.endWall/864e5)*864e5;
+    for(let i=0;i<5;i++){
+      const ns=cur+22*36e5, ne=cur+864e5+8*36e5;
+      if(ne<=o.last.endWall || ns>=o.startWall){ cur+=864e5; continue; }
+      const hrs=(Math.min(o.startWall,ne)-Math.max(o.last.endWall,ns))/36e5;
+      if(hrs>0){ if(hrs>=8) valid++; nights.push({date:ftlFmt(ns).slice(0,6), hours:hrs, valid:hrs>=8}); }
+      cur+=864e5;
+    }
+    let status='danger', message='Not acclimatised', ok=false;
+    if(exempt){ status='ok'; message='Acclimatised (timezone exemption)'; ok=true; }
+    else if(valid>=2 && restH>=34){ status='ok'; message='Acclimatised'; ok=true; }
+    else if(valid>=2){ status='warning'; message='Night periods OK but rest < 34h'; }
+    else if(restH>=34){ status='warning'; message='Rest period OK but insufficient night periods'; }
+    acc={isAcclimatized:ok,status,message,restHours:restH,validNightPeriods:valid,nightPeriods:nights,exempt};
+  }
+  const sm=new Date(o.startWall), startMin=sm.getUTCHours()*60+sm.getUTCMinutes(), band=ftlBand(startMin);
+  let limit, ref, sectors=o.sectors;
+  if(acc.isAcclimatized){ const t=FTL_LIMITS.acclimatized[band][crew]; limit=t[Math.min(sectors,t.length)-1]; ref=band; }
+  else{ const k=(acc.restHours<=18||acc.restHours>=30)?'shortOrLongRest':'mediumRest'; const t=FTL_LIMITS.nonAcclimatized[k][crew]; limit=t[Math.min(sectors,t.length)-1]; ref=k==='shortOrLongRest'?'Rest ≤18h OR ≥30h':'Rest 18:01h-29:59h'; }
+  let special='';
+  if(crew==='tech' && sectors===1){
+    if(acc.isAcclimatized){
+      const T={a:{'0600-0759':[12,15],'0800-1259':[13,15],'1300-1759':[12,15],'1800-2159':[11,15],'2200-0559':[10,15]},b:{'0600-0759':[11,30],'0800-1259':[12,30],'1300-1759':[11,30],'1800-2159':[10,30],'2200-0559':[9,30]},c:{'0600-0759':[10,45],'0800-1259':[11,45],'1300-1759':[10,45],'1800-2159':[9,45],'2200-0559':[9,0]}};
+      const pick=dutyDec>=11?['c','Duty period 11h+, Sector 1']:dutyDec>=9?['b','Duty period 9h-10h59m, Sector 1']:dutyDec>=7?['a','Duty period 7h-8h59m, Sector 1']:null;
+      if(pick){ const v=T[pick[0]][band]; limit={hours:v[0],minutes:v[1]}; special=pick[1]; ref+=' (Special Condition)'; }
+    } else if(dutyDec>=7){
+      const sl=(acc.restHours<=18||acc.restHours>=30);
+      if(dutyDec<11){ special=dutyDec<9?'Duty period 7h-8h59m, Sector 1':'Duty period 9h-10h59m, Sector 1'; ref+=' (Special Condition)'; limit=sl?{hours:10,minutes:45}:{hours:9,minutes:45}; }
+      else { special='Duty period 11h+, Sector 1 - NOT ALLOWED'; ref+=' (Special Condition)'; limit=null; }
+    }
+  }
+  const out={acc,dutyH:dH,dutyM:dM,dutyDec,limit,ref,special,sectors,band,startU:sU,plannedU,startWall:o.startWall,startG:o.startG,endG:o.endG};
+  if(limit){
+    out.limitDec=limit.hours+limit.minutes/60; out.ok=dutyDec<=out.limitDec;
+    out.eta=ftlEta(out,limit);
+  }
+  return out;
+}
+function ftlEta(r, limit){
+  const lastU=r.startU+(limit.hours*60+limit.minutes)*6e4, buf=lastU-r.plannedU;
+  const bh=Math.floor(Math.abs(buf)/36e5), bm=Math.floor(Math.abs(buf)%36e5/6e4);
+  let st='danger', txt, disp;
+  if(buf>0){ if(buf>72e5){st='ok';txt='Within limits';} else if(buf>18e5){st='warning';txt='Close to limit';} else {txt='Very close';} disp=bh+'h '+bm+'m remaining'; }
+  else { disp=bh+'h '+bm+'m exceeded'; txt=buf===0?'At limit':'EXCEEDED'; }
+  return {lastU, dest:ftlFmt(lastU+r.endG*36e5), origin:ftlFmt(lastU+r.startG*36e5), utc:ftlFmt(lastU), buf, st, txt, disp};
+}
+// ---- duties from the roster ----
+function ftlDutiesOf(legs){
+  const out=[]; let cur=null;
+  for(const l of legs){
+    if(l.isGround || !l.item) continue;
+    if(l.reportTime){ cur={legs:[]}; out.push(cur); }
+    if(cur) cur.legs.push(l);
+    if(l.debriefTime) cur=null;
+  }
+  return out.map(ftlInfo);
+}
+function ftlInfo(d){
+  const ops=d.legs.slice(); while(ops.length && ops[ops.length-1].work==='PS') ops.pop();
+  const f=d.legs[0], L=d.legs[d.legs.length-1], lo=ops[ops.length-1];
+  const dateOf=x=>x?ymdKey(x):null;
+  d.ops=ops; d.first=f; d.lastOp=lo;
+  d.startYmd=dateOf(f.reportDate||f.depDate); d.startStn=f.depStn; d.startT=f.reportTime;
+  if(lo){ d.endYmd=dateOf(lo.arrDate); d.endStn=lo.arrStn; d.endT=lo.arrTime; }
+  d.debrief = L.debriefDate&&L.debriefTime ? {ymd:dateOf(L.debriefDate), t:L.debriefTime, stn:L.arrStn} : null;
+  return d;
+}
+function ftlStamp(d){ return d.startYmd+' '+d.startT; }
+function ftlFindDuty(day, r){
+  const duties=ftlDutiesOf(LAST_LEGS||[]);
+  const leg=(LAST_LEGS||[]).find(l=>!l.isGround && l.item===r.item && l.depDate && ymdKey(l.depDate)===day.key);
+  const i=duties.findIndex(d=>d.legs.includes(leg));
+  return i<0 ? null : {duties,i};
+}
+// previous duty -> "last" block
+function ftlLastFrom(p, crewTech){
+  if(!p) return null;
+  if(p.debrief){ const g=ftlGmt(p.debrief.stn,p.debrief.ymd,p.debrief.t); const lo=p.lastOp||p.legs[p.legs.length-1]; const dg=ftlGmt(lo.depStn, ymdKey(lo.depDate||p.legs[0].depDate), lo.depTime); if(g!=null) return {endWall:ftlWall(p.debrief.ymd,p.debrief.t), endG:g, depG:dg!=null?dg:g, src:'roster'}; }
+  return null;
+}
+function ftlInputs(){
+  const S=FTL_S, d=S.duty, tech=isPilot()?'tech':'cabin';
+  if(!d.lastOp) return {err:'This duty has only positioning (PS) sectors – no FDP to check.'};
+  const sG=S.gmt.start!=null?S.gmt.start:ftlNeedGmt(d.startStn,d.startYmd,d.startT), eG=S.gmt.end!=null?S.gmt.end:ftlNeedGmt(d.endStn,d.endYmd,d.endT);
+  if(sG==null||eG==null) return {err:'Station GMT offset is missing.'};
+  let last=null;
+  if(S.prev==='manual' && S.manual) last=S.manual;
+  else if(S.prev==='auto') last=S.autoLast;
+  const o={crew:tech, startWall:ftlWall(d.startYmd,d.startT), startG:sG, endWall:ftlWall(d.endYmd,d.endT), endG:eG, sectors:d.ops.length, last};
+  return {o};
+}
+
+const ftlHHMM = t => { if(!t || t.indexOf(':')<0) return null; const [h,m]=t.split(':').map(Number); return isNaN(h)||isNaN(m) ? null : h+m/60; };
+function toggleFtl(){
+  if(!FTL_ON && SWAP_ON) toggleSwap();
+  FTL_ON=!FTL_ON; document.body.classList.toggle('ftlmode',FTL_ON);
+  document.getElementById('ftlBar').style.display=FTL_ON?'block':'none';
+}
+document.addEventListener('click', e=>{
+  if(!FTL_ON) return;
+  const tr=e.target.closest('#outBody tr[data-k]'); if(!tr) return;
+  const row=swapRowList().find(x=>x.k===tr.dataset.k); if(!row || isOffCode(row.r.item) || row.r.item==='LO') return;
+  ftlOpenFor(row);
+});
+function ftlOpenFor(row){
+  const f=ftlFindDuty(row.day,row.r);
+  if(!f){ log('That row is not a flight duty.','warn'); return; }
+  const d=f.duties[f.i], prev=f.duties[f.i-1]||null;
+  let autoLast=ftlLastFrom(prev);
+  if(!autoLast && FTL_PREV_DUTIES){ const st=ftlWall(d.startYmd,d.startT); const p=[...FTL_PREV_DUTIES].reverse().find(x=>x.debrief && ftlWall(x.debrief.ymd,x.debrief.t)<=st); autoLast=ftlLastFrom(p); if(autoLast) autoLast.src='previous month'; }
+  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, relief:{on:false,four:false,bunk:false,single4:true,rest:'bunk',total:'',op:'single'}};
+  ftlRender();
+}
+function ftlSet(path,v){ const p=path.split('.'); let o=FTL_S; while(p.length>1) o=o[p.shift()]; o[p[0]]=v; ftlRender(); }
+function ftlReliefFor(r){
+  const R=FTL_S.relief; if(!R.on||!r.limit) return null;
+  if(isPilot()){
+    if(R.four) return ftlRelief('tech','bunk',0,r.limitDec,true,R.bunk,R.single4,r.limitDec);
+    const h=ftlHHMM(R.total); return h==null ? null : ftlRelief('tech',R.rest,h,r.limitDec,false,false,r.sectors===1,r.limitDec);
+  }
+  const h=ftlHHMM(R.total); return h==null ? null : ftlRelief('cabin',R.rest,h,r.limitDec,false,false,R.op==='single',r.limitDec);
+}
+function ftlApplyManual(){
+  const g=id=>document.getElementById(id).value.trim(), d=g('ftArrD'), t=g('ftArrT'), a=g('ftArrStn').toUpperCase(), dep=g('ftDepStn').toUpperCase();
+  if(!d||!t||a.length!==3||dep.length!==3){ alert('Enter the arrival date, time and both 3-letter station codes.'); return; }
+  const ag=ftlNeedGmt(a,d,t), dg=ftlNeedGmt(dep,d,t); if(ag==null||dg==null) return;
+  const wb=document.getElementById('ftAc'), pf = (isPilot() && wb && wb.value==='WB') ? 45 : 30;
+  FTL_S.manual={endWall:ftlWall(d,t)+pf*6e4, endG:ag, depG:dg, src:'manual (arrival '+t+' + '+pf+' min post-flight)'}; FTL_S.prev='manual'; ftlRender();
+}
+async function ftlLoadPrev(f){
+  if(!f) return; const keep=[DETECTED_GRADE,DETECTED_NAME,DETECTED_STAFF,DETECTED_FLEET,DETECTED_RANK];
+  try{ FTL_PREV_DUTIES=ftlDutiesOf(rowsToLegs(parseXLSXRows(await f.arrayBuffer()))); }
+  catch(e){ alert('Could not read that roster: '+e.message); return; }
+  finally{ [DETECTED_GRADE,DETECTED_NAME,DETECTED_STAFF,DETECTED_FLEET,DETECTED_RANK]=keep; }
+  const S=FTL_S, st=ftlWall(S.duty.startYmd,S.duty.startT);
+  const p=[...FTL_PREV_DUTIES].reverse().find(x=>x.debrief && ftlWall(x.debrief.ymd,x.debrief.t)<=st), a=ftlLastFrom(p);
+  if(!a){ alert('No earlier flight duty found in that roster.'); return; }
+  a.src='previous month roster'; S.autoLast=a; S.prev='auto'; ftlRender();
+}
+function ftlRender(){
+  clearInterval(FTL_TIMER); const S=FTL_S, d=S.duty, tech=isPilot();
+  const col=s=>s==='ok'?'var(--accent)':s==='warning'?'var(--warn)':'var(--err)';
+  const legsTxt=d.legs.map(l=>l.item+' '+l.depStn+'-'+l.arrStn+(l.work==='PS'?' (PS)':'')).join(', ');
+  let h=`<div class="ft"><h3 style="margin:0 0 4px">FTL check</h3><div class="swNote" style="margin:0 0 8px">${ymdToLabel(d.startYmd)} · ${legsTxt}</div>`;
+  const inp=ftlInputs();
+  if(inp.err){ h+=`<div style="color:var(--err)">${inp.err}</div><div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`; openSwapModal(h); return; }
+  const r=ftlCalc(inp.o); S.r=r; const rel=ftlReliefFor(r);
+  let effLimit=r.limit, effEta=r.eta, extra='';
+  if(rel && rel.applicable && rel.scheduledMaxFDP){
+    const x=rel.scheduledMaxFDP, L={hours:Math.floor(x+1e-9),minutes:Math.round((x-Math.floor(x+1e-9))*60)}; effLimit=L; effEta=ftlEta(r,L);
+    extra=`<tr><td>With in-flight relief</td><td><b>${ftlHMs(L.hours,L.minutes)}</b> → latest arrival <b>${effEta.dest}</b> (${ftlGmtTxt(r.endG)}) · ${effEta.disp} <span style="color:${col(effEta.st)}">${effEta.txt}</span></td></tr>`
+      +(rel.permissibleMaxFDP?`<tr><td>With PIC discretion</td><td>up to ${ftlHM(rel.permissibleMaxFDP)}</td></tr>`:'');
+  }
+  S.effEnd = effLimit ? r.startU+(effLimit.hours*60+effLimit.minutes)*6e4 : null;
+  const overall = !r.limit ? 'danger' : (effEta.st);
+  h+=`<div style="border:1px solid ${col(overall)};border-radius:8px;padding:8px;margin-bottom:8px"><b style="color:${col(overall)}">${!r.limit?'NOT ALLOWED':effEta.txt}</b> ${r.limit?'· '+effEta.disp:''}</div><div id="ftlCd" class="swNote" style="font-size:13px"></div>`;
+  h+=`<table><tr><td>Report</td><td>${ftlFmt(r.startWall)} ${d.startStn} (${ftlGmtTxt(r.startG)}${ftlIsDst(d.startStn,d.startYmd,d.startT,r.startG)?' summer time':''})</td></tr>
+    <tr><td>FDP end (last sector chocks-on)</td><td>${ftlFmt(inp.o.endWall)} ${d.endStn} (${ftlGmtTxt(r.endG)}${ftlIsDst(d.endStn,d.endYmd,d.endT,r.endG)?' summer time':''})${d.legs.length>d.ops.length?' · trailing PS excluded':''}</td></tr>
+    <tr><td>Actual FDP</td><td><b>${ftlHMs(r.dutyH,r.dutyM)}</b></td></tr>
+    <tr><td>FDP limit</td><td>${r.limit?'<b>'+ftlHMs(r.limit.hours,r.limit.minutes)+'</b> <span style="color:'+col(r.ok?'ok':'danger')+'">'+(r.ok?'within limit':'exceeds limit')+'</span>':'—'}</td></tr>
+    <tr><td>Table</td><td>${r.ref} · ${tech?'tech':'cabin'} crew · ${r.sectors} sector${r.sectors>1?'s':''} counted</td></tr>${r.special?`<tr><td>Special condition</td><td>${r.special}</td></tr>`:''}
+    ${r.limit?`<tr><td>Latest allowed arrival</td><td><b>${r.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${r.eta.origin} ${ftlGmtTxt(r.startG)} · ${r.eta.utc} UTC<br><span style="color:${col(r.eta.st)}">${r.eta.disp} – ${r.eta.txt}</span></td></tr>`:''}${extra}</table>`;
+  const a=r.acc;
+  h+=`<h4 style="margin:12px 0 4px">Acclimatisation</h4><div style="color:${a.assumed?'var(--warn)':col(a.status)}">${a.message}</div>`;
+  if(!a.assumed){ h+=`<div class="swNote">Rest before duty ${ftlHM(a.restHours)} · valid night periods ${a.validNightPeriods}${a.exempt?' · within 2h of base time zone':''}${S.prev==='auto'&&S.autoLast?' · from '+S.autoLast.src:S.prev==='manual'?' · from '+S.manual.src:''}</div>`; if(a.nightPeriods.length) h+='<div class="swNote">'+a.nightPeriods.map(n=>`${n.date}: ${ftlHM(n.hours)} ${n.valid?'✅':'✖'}`).join(' · ')+'</div>'; }
+  const m=S.manual||{};
+  h+=`<h4 style="margin:12px 0 4px">Last duty end</h4><div class="swNote">${S.prev==='auto'?'Taken from '+S.autoLast.src+'. ':''}Enter your <b>last sector's actual arrival (chocks-on)</b> – post-flight time (30 min; 45 min for A330/A350 pilots) is added. If your last sector was PS, use the sector before it.</div>
+    <div class="g2"><input type="date" id="ftArrD"><input type="time" id="ftArrT"><input id="ftDepStn" placeholder="Departed from (e.g. SIN)" maxlength="3"><input id="ftArrStn" placeholder="Arrived at (e.g. KUL)" maxlength="3"></div>
+    ${tech?'<select id="ftAc"><option value="737">B737 (30 min post-flight)</option><option value="WB">A330 / A350 (45 min post-flight)</option></select>':''}
+    <div class="swRow"><button onclick="ftlApplyManual()">Use this</button><label class="ftBtn">Upload last month's roster<input type="file" accept=".xlsx,.xls" style="display:none" onchange="ftlLoadPrev(this.files[0])"></label>${S.autoLast&&S.prev!=='auto'?'<button onclick="ftlSet(\'prev\',\'auto\')">Use roster</button>':''}</div>`;
+  const R=S.relief, chk=(p,v)=>`onchange="ftlSet('${p}',this.checked)" ${v?'checked':''}`, rad=(p,val,cur,t)=>`<label><input type="radio" name="${p}" ${cur===val?'checked':''} onchange="ftlSet('${p}','${val}')"> ${t}</label>`;
+  h+=`<h4 style="margin:12px 0 4px">In-flight relief (7.5.10 / 7.5.18)</h4><label><input type="checkbox" ${chk('relief.on',R.on)}> Augmented crew with in-flight rest is used</label>`;
+  if(R.on){
+    if(tech) h+=`<div><label><input type="checkbox" ${chk('relief.four',R.four)}> 4-crew operation (7.5.18.1)</label></div>`;
+    if(tech&&R.four) h+=`<div><label><input type="checkbox" ${chk('relief.bunk',R.bunk)}> Crew bunk available and operational</label></div><div><label><input type="checkbox" ${chk('relief.single4',R.single4)}> Single sector operation</label></div>`;
+    else{
+      if(!tech) h+=`<div>${rad('relief.op','single',R.op,'Single sector')} ${rad('relief.op','multi',R.op,'Multi-sector')}</div>`;
+      h+=`<div>${rad('relief.rest','bunk',R.rest,'🛏️ Crew bunk')} ${rad('relief.rest','seat',R.rest,'💺 Reclining seat')}</div><div class="swNote">Total in-flight rest (HH:MM, at least 3:00)</div><input id="ftRest" value="${R.total}" placeholder="e.g. 04:00" style="max-width:130px" onchange="ftlSet('relief.total',this.value)">`;
+    }
+    if(rel) h+=`<div class="swNote" style="margin-top:6px">${rel.noExtension?'<b style="color:var(--err)">'+(rel.reason||'')+'</b><br>':''}${rel.notes.join('<br>')}</div>`;
+  } else h+='<div class="swNote">LHR/CDG pilot duties are usually 4-crew – tick the box if relief applies.</div>';
+  h+=`<div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`;
+  openSwapModal(h);
+  if(S.manual){ ['ftArrD','ftArrT'].forEach(()=>{}); }
+  const tick=()=>{ const el=document.getElementById('ftlCd'); if(!el){ clearInterval(FTL_TIMER); return; }
+    const now=Date.now(), f=x=>{ x=Math.max(0,Math.floor(x/1000)); return String(Math.floor(x/3600)).padStart(2,'0')+':'+String(Math.floor(x%3600/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0'); };
+    if(!S.effEnd) el.textContent=''; else if(now<r.startU) el.innerHTML='⏳ Duty starts in <b>'+f(r.startU-now)+'</b>';
+    else if(now<=S.effEnd) el.innerHTML='🔥 FTL limit reached in <b style="font-size:20px;color:'+(S.effEnd-now<36e5?'var(--err)':'var(--accent)')+'">'+f(S.effEnd-now)+'</b>';
+    else el.textContent='The FTL limit time for this duty has passed.'; };
+  tick(); FTL_TIMER=setInterval(tick,1000);
 }
 
 async function exportPNG() {
