@@ -569,7 +569,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.15· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.16· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -2080,7 +2080,7 @@ function drawSwapCard(p, al, link){
   for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+24+k*m, y+24+r*m, m, m);
   T('Scan with your phone camera to open it in Roster Parser,', W/2, y+box+48, '400 26px '+mono, '#aeb4bb','center');
   T('or upload this image in Mutual swap › Fill swap form', W/2, y+box+84, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.15 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
+  T('Roster Parser v4.16 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
@@ -2412,7 +2412,7 @@ function ftlCalc(o){
   let acc;
   if(!o.last) acc={isAcclimatized:true, assumed:true, message:'Assumed acclimatised – no previous duty end given', restHours:null, validNightPeriods:0, nightPeriods:[]};
   else{
-    const lastU=o.last.endWall-o.last.endG*36e5, restH=(sU-lastU)/36e5, exempt=Math.abs(o.last.depG-FTL_BASE_GMT)<=2;
+    const lastU=o.last.endWall-o.last.endG*36e5, restH=(sU-lastU)/36e5, exempt=Math.abs(o.last.depG-o.startG)<=2; // same rule as the FTL website: last departure station vs the station you depart from today
     let valid=0; const nights=[]; let cur=Math.floor(o.last.endWall/864e5)*864e5;
     for(let i=0;i<5;i++){
       const ns=cur+22*36e5, ne=cur+864e5+8*36e5;
@@ -2577,7 +2577,7 @@ function ftlRender(){
     ${r.limit?`<tr><td>Latest allowed arrival</td><td><b>${r.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${r.eta.origin} ${ftlGmtTxt(r.startG)} · ${r.eta.utc} UTC<br><span style="color:${col(r.eta.st)}">${r.eta.disp} – ${r.eta.txt}</span></td></tr>`:''}${extra}</table>`;
   const a=r.acc;
   h+=`<h4 style="margin:12px 0 4px">Acclimatisation</h4><div style="color:${a.assumed?'var(--warn)':col(a.status)}">${a.message}</div>`;
-  if(!a.assumed){ h+=`<div class="swNote">Rest before duty ${ftlHM(a.restHours)} · valid night periods ${a.validNightPeriods}${a.exempt?' · within 2h of base time zone':''}${S.prev==='auto'&&S.autoLast?' · from '+S.autoLast.src:S.prev==='manual'?' · from '+S.manual.src:''}</div>`; if(a.nightPeriods.length) h+='<div class="swNote">'+a.nightPeriods.map(n=>`${n.date}: ${ftlHM(n.hours)} ${n.valid?'✅':'✖'}`).join(' · ')+'</div>'; }
+  if(!a.assumed){ h+=`<div class="swNote">Rest before duty ${ftlHM(a.restHours)} · valid night periods ${a.validNightPeriods}${a.exempt?' · last departure station within 2h of today\'s departure station time':''}${S.prev==='auto'&&S.autoLast?' · from '+S.autoLast.src:S.prev==='manual'?' · from '+S.manual.src:''}</div>`; if(a.nightPeriods.length) h+='<div class="swNote">'+a.nightPeriods.map(n=>`${n.date}: ${ftlHM(n.hours)} ${n.valid?'✅':'✖'}`).join(' · ')+'</div>'; }
   const m=S.manual||{};
   h+=`<h4 style="margin:12px 0 4px">Last duty end</h4><div class="swNote">${S.prev==='auto'?'Taken from '+S.autoLast.src+'. ':''}Enter your <b>last sector's actual arrival (chocks-on)</b> – post-flight time (30 min; 45 min for A330/A350 pilots) is added. If your last sector was PS, use the sector before it.</div>
     <div class="g2"><input type="date" id="ftArrD"><input type="time" id="ftArrT"><input id="ftDepStn" placeholder="Departed from (e.g. SIN)" maxlength="3"><input id="ftArrStn" placeholder="Arrived at (e.g. KUL)" maxlength="3"></div>
