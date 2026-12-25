@@ -575,7 +575,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.20· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.21· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -2094,7 +2094,7 @@ function drawSwapCard(p, al, link){
   for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+24+k*m, y+24+r*m, m, m);
   T('Scan with your phone camera to open it in Roster Parser,', W/2, y+box+48, '400 26px '+mono, '#aeb4bb','center');
   T('or upload this image in Mutual swap › Fill swap form', W/2, y+box+84, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.20 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
+  T('Roster Parser v4.21 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
@@ -2610,20 +2610,26 @@ async function ftlLoadPrev(f){
   if(!a){ alert('No earlier flight duty found in that roster.'); return; }
   a.src='previous month roster'; S.autoLast=a; S.prev='auto'; ftlRender();
 }
-function ftlHomeStandby(o, r, sb, short, ext){
-  const g0=ftlGmt(sb.stn||'KUL',sb.ymd,sb.t), g=g0!=null?g0:o.startG, sW=ftlWall(sb.ymd,sb.t), sU=sW-g*36e5, standbyH=(r.startU-sU)/36e5;
+function ftlHomeStandby(o, r, sb, shortFlag, ext, callT){
+  const g0=ftlGmt(sb.stn||'KUL',sb.ymd,sb.t), g=g0!=null?g0:o.startG, sW=ftlWall(sb.ymd,sb.t), sU=sW-g*36e5;
+  // Home standby ends when CTC calls the crew out (not when the crew reports). The FDP is counted from the report time.
+  let callU=null, called=false, cW=null;
+  if(callT && /^\d{1,2}:\d{2}$/.test(callT)){ cW=ftlWall(sb.ymd,callT); if(cW<sW) cW+=864e5; callU=cW-g*36e5; if(callU>r.startU) callU=null; else called=true; }
+  const endU=called?callU:r.startU, standbyH=(endU-sU)/36e5;
   if(standbyH<0) return null;
+  const notice=(r.startU-endU)/36e5, hr=called?new Date(cW).getUTCHours():-1, autoShort=called && notice<=2 && (hr>=22||hr<8), short=shortFlag||autoShort;
   const rep=r, sbc=ftlCalc({...o,startWall:sW,startG:g});
   let rule, L;
   if(short){ rule='Home standby called with 2 hours notice or less (22:00–08:00): FDP starts at the reporting time'; L=rep; }
   else if(rep.limit && sbc.limit && rep.limitDec<sbc.limitDec){ rule='The reporting time falls in a more limiting time band'; L=rep; }
   else { rule='The standby start time determines the FDP limit'; L=sbc.limit?sbc:rep; }
   if(!L.limit) return {noLimit:true, standbyH, rule};
-  const base=L.limitDec, maxFDP=ext!=null?ext:base, caseT=standbyH<6?'A':'B', allowed=caseT==='A'?standbyH+maxFDP:maxFDP+6;
-  const mins=Math.round(allowed*60), endU=r.startU+r.dutyDec*36e5, total=(endU-sU)/36e5;
-  const eta=ftlEta({startU:sU,plannedU:endU,endG:o.endG,startG:g},{hours:Math.floor(mins/60),minutes:mins%60});
-  const exceedsMax=standbyH>12, exceedsAllowed=total>allowed+1e-9;
-  return {standbyH, caseT, base, maxFDP, allowed, eta, total, rule, sW, sU, exceedsMax, exceedsAllowed, status:(exceedsMax||exceedsAllowed)?'danger':eta.st};
+  const base=L.limitDec, maxFDP=ext!=null?ext:base, caseT=standbyH<6?'A':'B', reduce=caseT==='B'?standbyH-6:0, allowedFDP=Math.max(0,maxFDP-reduce);
+  const mins=Math.round(allowedFDP*60), plannedEnd=r.startU+r.dutyDec*36e5;
+  const eta=ftlEta({startU:r.startU,plannedU:plannedEnd,endG:o.endG,startG:o.startG},{hours:Math.floor(mins/60),minutes:mins%60});
+  const allowedTotal=standbyH+allowedFDP, total=standbyH+r.dutyDec;
+  const exceedsMax=standbyH>12, exceedsAllowed=r.dutyDec>allowedFDP+1e-9;
+  return {standbyH, caseT, base, maxFDP, reduce, allowedFDP, allowedTotal, total, eta, rule, sW, sU, called, autoShort, short, exceedsMax, exceedsAllowed, status:(exceedsMax||exceedsAllowed)?'danger':eta.st};
 }
 function ftlAccBlock(r,S,tech,col){
   let h='';
@@ -2646,8 +2652,8 @@ function ftlRender(){
   if(inp.err){ h+=`<div style="color:var(--err)">${inp.err}</div><div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`; openSwapModal(h); return; }
   const r=ftlCalc(inp.o); S.r=r; let rel=null, hs=null;
   if(sb && sb.type==='home' && !d.standbyOnly){
-    hs=ftlHomeStandby(inp.o,r,sb,S.short);
-    if(hs && !hs.noLimit){ rel=ftlReliefFor(r,hs.base); if(rel&&rel.applicable&&rel.scheduledMaxFDP) hs=ftlHomeStandby(inp.o,r,sb,S.short,rel.scheduledMaxFDP); }
+    hs=ftlHomeStandby(inp.o,r,sb,S.short,null,S.callT);
+    if(hs && !hs.noLimit){ rel=ftlReliefFor(r,hs.base); if(rel&&rel.applicable&&rel.scheduledMaxFDP) hs=ftlHomeStandby(inp.o,r,sb,S.short,rel.scheduledMaxFDP,S.callT); }
   } else if(!d.standbyOnly) rel=ftlReliefFor(r);
   const relOn=!!(rel && rel.applicable && rel.scheduledMaxFDP);
   let effLimit=r.limit, effEta=r.eta, pic='';
@@ -2680,17 +2686,22 @@ function ftlRender(){
     if(!hs && effLimit) h+=`<tr><td>Latest allowed arrival${relOn?' (with relief)':''}</td><td><b>${effEta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${effEta.origin} ${ftlGmtTxt(r.startG)} · ${effEta.utc} UTC<br><span style="color:${col(effEta.st)}">${effEta.disp} – ${effEta.txt}</span></td></tr>`;
     h+=pic+`</table>`;
     if(sb && sb.type==='home'){
-      h+=`<h4 style="margin:12px 0 4px">Home standby (${sb.item})</h4><label><input type="checkbox" ${S.short?'checked':''} onchange="ftlSet('short',this.checked)"> Called with 2 hours notice or less, between 22:00 and 08:00</label>`;
+      h+=`<h4 style="margin:12px 0 4px">Home standby (${sb.item})</h4><div class="swNote" style="margin:0 0 4px">Home standby ends when CTC calls you out. What time did CTC call you?</div>
+        <input type="time" value="${S.callT||''}" style="max-width:150px" onchange="ftlSet('callT',this.value)">
+        ${hs&&!hs.noLimit&&!hs.called?'<div class="swNote" style="color:var(--warn)">Enter the call time. Until then the standby is counted up to your report time, which is the stricter way.</div>':''}
+        <label><input type="checkbox" ${S.short?'checked':''} onchange="ftlSet('short',this.checked)"> Called with 2 hours notice or less, between 22:00 and 08:00${hs&&hs.autoShort?' <span style="color:var(--accent)">(applied from your call time)</span>':''}</label>`;
       if(hs && hs.noLimit) h+=`<div style="color:var(--err)">No FDP limit applies to this duty, so the standby calculation cannot be done.</div>`;
-      else if(hs) h+=`<table><tr><td>Standby start</td><td>${ftlFmt(hs.sW)} · standby time <b>${ftlHM(hs.standbyH)}</b>${hs.exceedsMax?' <b style="color:var(--err)">exceeds 12h maximum standby</b>':''}</td></tr>
-        <tr><td>Case</td><td><b>${hs.caseT}</b> – ${hs.caseT==='A'?'standby under 6 hours':'standby 6 hours or more'}</td></tr>
+      else if(hs) h+=`<table><tr><td>Standby</td><td>${ftlFmt(hs.sW)} to ${hs.called?'call-out':'report'} · standby time <b>${ftlHM(hs.standbyH)}</b>${hs.exceedsMax?' <b style="color:var(--err)">exceeds 12h maximum standby</b>':''}</td></tr>
+        <tr><td>Case</td><td><b>${hs.caseT}</b> – ${hs.caseT==='A'?'under 6 hours of standby: the FDP is counted from the duty start':'6 hours or more of standby: the FDP is reduced by the standby over 6 hours'}</td></tr>
         <tr><td>FDP limit based on</td><td>${hs.rule}</td></tr>
         <tr><td>Max FDP</td><td>${ftlHM(hs.base)}${relOn?' <span style="color:var(--dim)">basic</span><br>with in-flight relief: <b>'+ftlHM(hs.maxFDP)+'</b>':''}</td></tr>
-        <tr><td>Allowed total duty</td><td>${hs.caseT==='A'?'standby time + max FDP':'max FDP + 6h'} = <b>${ftlHM(hs.allowed)}</b></td></tr>
-        <tr><td>Total duty (standby start to arrival)</td><td>${ftlHM(hs.total)} <span style="color:${col(hs.exceedsAllowed?'danger':'ok')}">${hs.exceedsAllowed?'exceeds allowed duty':'within allowed duty'}</span></td></tr>
-        <tr><td>Latest allowed arrival</td><td><b>${hs.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${hs.eta.origin} ${ftlGmtTxt(hs.sU?ftlGmt(sb.stn||'KUL',sb.ymd,sb.t)||r.startG:r.startG)} · ${hs.eta.utc} UTC<br><span style="color:${col(hs.eta.st)}">${hs.eta.disp} – ${hs.eta.txt}</span></td></tr></table>`;
+        ${hs.caseT==='B'?`<tr><td>Reduction</td><td>standby over 6h: − ${ftlHM(hs.reduce)}</td></tr>`:''}
+        <tr><td>Allowed FDP (from duty start)</td><td><b>${ftlHM(hs.allowedFDP)}</b> · actual FDP ${ftlHM(r.dutyDec)} <span style="color:${col(hs.exceedsAllowed?'danger':'ok')}">${hs.exceedsAllowed?'exceeds':'within'}</span></td></tr>
+        <tr><td>Total duty (standby + FDP)</td><td>${ftlHM(hs.total)} of ${ftlHM(hs.allowedTotal)} allowed</td></tr>
+        <tr><td>Latest allowed arrival</td><td><b>${hs.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${hs.eta.origin} ${ftlGmtTxt(r.startG)} · ${hs.eta.utc} UTC<br><span style="color:${col(hs.eta.st)}">${hs.eta.disp} – ${hs.eta.txt}</span></td></tr></table>`;
     }
   }
+
   h+=ftlAccBlock(r,S,tech,col);
   if(!d.standbyOnly){
   const R=S.relief, chk=(p,v)=>`onchange="ftlSet('${p}',this.checked)" ${v?'checked':''}`, rad=(p,val,cur,t)=>`<label><input type="radio" name="${p}" ${cur===val?'checked':''} onchange="ftlSet('${p}','${val}')"> ${t}</label>`;
