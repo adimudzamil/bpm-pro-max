@@ -92,6 +92,12 @@
   th{color:var(--text);font-weight:700;position:sticky;top:0;background:var(--panel2);white-space:normal;line-height:1.15;vertical-align:bottom;max-width:58px}
   body.ftlmode #outBody tr[data-k]{cursor:pointer}
   .ft table{width:100%;font-size:12px;border-collapse:collapse} .ft td{padding:4px;border-bottom:1px solid var(--line);vertical-align:top} .ft td:first-child{color:var(--dim);width:34%}
+  #swapModal .ft label{display:flex;align-items:center;gap:8px;margin:6px 0;color:var(--text);font-size:12.5px}
+  #swapModal .ft input[type=radio],#swapModal .ft input[type=checkbox]{width:18px;height:18px;margin:0;padding:0;flex:none}
+  #swapModal .swBox{box-sizing:border-box;width:calc(100% - 24px);margin:12px auto;overflow-x:hidden}
+  .ft{overflow-wrap:anywhere} .ft .g2>*{min-width:0;max-width:100%} .ft table{table-layout:fixed} .ft td{white-space:normal;word-break:break-word} .ft td:first-child{width:36%}
+  #swapModal .ft label.ftBtn{display:inline-block;margin:0}
+  .ftopts{display:flex;flex-wrap:wrap;gap:2px 22px}
   .ft .g2{display:grid;grid-template-columns:1fr 1fr;gap:6px} .ft input,.ft select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px;font-size:12.5px;margin:3px 0} .ft input[type=radio],.ft input[type=checkbox]{width:auto} .ft h4{font-size:13px;color:var(--accent)} .ftBtn{border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:12.5px}
   tr.swp td{background:rgba(198,255,61,.25)!important}
   body.swapmode #outBody tr[data-k]{cursor:pointer}
@@ -569,7 +575,7 @@
   </div>
 </main>
 
-<footer>Parses locally in your browser. Nothing is uploaded. ·v4.17· by 2100551</footer>
+<footer>Parses locally in your browser. Nothing is uploaded. ·v4.20· by 2100551</footer>
 
 <!-- COLOUR THEME MODAL -->
 <div id="colourModalOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;padding:16px;overflow:auto">
@@ -1586,6 +1592,14 @@ function buildDays(legs){
         block: l.flyHrs, dutyHrs: l.dutyHrs, adjMin: Math.round(flyMin(l.flyHrs)*sectorFactor(l)), factor: sectorFactor(l),
         dutyCode: l.sdc, ac: l.ac, pid: l.pairingId||'', toStn: l.arrStn, toTime: l.arrTime
       });
+      // Report is the day before the departure date (e.g. report 23:20, depart 00:50 next day): show the duty start on the report day
+      if(l.reportDate && l.reportTime && ymdKey(l.reportDate)!==ymdKey(l.depDate)){
+        const rd = ensureDay(l.reportDate);
+        if(!rd.rows.some(r=>r.dutyStart)){
+          rd.hasData = true;
+          rd.rows.push({dutyStart:l.reportTime, item:'', rank:'', depStn:'', depTime:'', arrStn:'', arrTime:'', dutyEnd:'', work:'', block:'', dutyHrs:'', dutyCode:'', ac:''});
+        }
+      }
       if(!sameDay){
         const arrDay = ensureDay(l.arrDate);
         arrDay.hasData = true;
@@ -1685,7 +1699,7 @@ function render(){
       const cells = [
         ri===0 ? fmtDate(day.date) : '',
         ri===0 ? DOW[day.date.getDay()].slice(0,3) : '',
-        dutyStartVal, r.item, r.rank, depCombined, arrCombined, dutyEndVal, r.work, r.block, dutyHrsVal, r.dutyCode, r.ac
+        dutyStartVal, r.item||r.note||'', r.rank, depCombined, arrCombined, dutyEndVal, r.work, r.block, dutyHrsVal, r.dutyCode, r.ac
       ];
       if(pilotMode) cells.push(r.adjMin ? fmtHM(r.adjMin) + (r.factor>1 ? ' (×'+r.factor+')' : '') : '');
       cells.forEach((c,ci)=>{
@@ -2080,7 +2094,7 @@ function drawSwapCard(p, al, link){
   for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) x.fillRect(bx+24+k*m, y+24+r*m, m, m);
   T('Scan with your phone camera to open it in Roster Parser,', W/2, y+box+48, '400 26px '+mono, '#aeb4bb','center');
   T('or upload this image in Mutual swap › Fill swap form', W/2, y+box+84, '400 26px '+mono, '#aeb4bb','center');
-  T('Roster Parser v4.17 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
+  T('Roster Parser v4.20 · by 2100551', W/2, y+box+130, '400 22px '+mono, '#7a934f','center');
   return c;
 }
 
@@ -2550,7 +2564,7 @@ function ftlPrevFallback(startWall){
 function ftlStart(duties,i){
   const d=duties[i], prev=duties[i-1]||null; let autoLast=ftlLastFrom(prev);
   if(!autoLast) autoLast=ftlPrevFallback(ftlWall(d.startYmd,d.startT));
-  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, short:false, relief:{on:false,four:false,bunk:false,single4:true,rest:'bunk',total:'',op:'single'}};
+  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, short:false, relief:ftlReliefDefaults(d)};
   ftlRender();
 }
 // a standby that was not followed by a flight: show the standby and the acclimatisation check
@@ -2561,17 +2575,23 @@ function ftlStartStandby(duties,leg){
   let autoLast=ftlLastFrom(prev); if(!autoLast) autoLast=ftlPrevFallback(sw);
   const d={legs:[leg], ops:[leg], first:leg, lastOp:leg, startYmd:sd, startT:st, startStn:stn, endYmd:ed, endT:et, endStn:leg.arrStn||stn, debrief:null, standbyOnly:true,
     standby:{leg, item:leg.item, type:/^AS/i.test(leg.item)?'airport':'home', ymd:sd, t:st, stn}};
-  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, short:false, relief:{on:false,four:false,bunk:false,single4:true,rest:'bunk',total:'',op:'single'}};
+  FTL_S={duty:d, gmt:{start:null,end:null}, autoLast, prev:autoLast?'auto':'none', manual:null, short:false, relief:ftlReliefDefaults(d)};
   ftlRender();
 }
 function ftlSet(path,v){ const p=path.split('.'); let o=FTL_S; while(p.length>1) o=o[p.shift()]; o[p[0]]=v; ftlRender(); }
-function ftlReliefFor(r){
-  const R=FTL_S.relief; if(!R.on||!r.limit) return null;
+function ftlReliefFor(r, base){
+  const R=FTL_S.relief; if(!R.on||!r.limit) return null; const B=base!=null?base:r.limitDec;
   if(isPilot()){
-    if(R.four) return ftlRelief('tech','bunk',0,r.limitDec,true,R.bunk,R.single4,r.limitDec);
-    const h=ftlHHMM(R.total); return h==null ? null : ftlRelief('tech',R.rest,h,r.limitDec,false,false,r.sectors===1,r.limitDec);
+    if(R.four) return ftlRelief('tech','bunk',0,B,true,R.bunk,R.single4,B);
+    const h=ftlHHMM(R.total); return h==null ? null : ftlRelief('tech',R.rest,h,B,false,false,r.sectors===1,B);
   }
-  const h=ftlHHMM(R.total); return h==null ? null : ftlRelief('cabin',R.rest,h,r.limitDec,false,false,R.op==='single',r.limitDec);
+  const h=ftlHHMM(R.total); return h==null ? null : ftlRelief('cabin',R.rest,h,B,false,false,R.op==='single',B);
+}
+// LHR/CDG on the A350 always have a crew bunk: start with relief ticked, bunk, minimum 3:00 rest
+function ftlReliefDefaults(d){
+  const ops=d.ops||[], lh=ops.some(l=>/^(LHR|CDG)$/.test(l.depStn)||/^(LHR|CDG)$/.test(l.arrStn)), a350=ops.some(l=>/^35\d$/.test(String(l.ac||'')));
+  const auto=!d.standbyOnly && lh && a350, one=ops.length===1;
+  return {on:auto, auto, four:auto&&isPilot(), bunk:true, single4:one, rest:'bunk', total:'3:00', op:one?'single':'multi'};
 }
 function ftlApplyManual(){
   const g=id=>document.getElementById(id).value.trim(), d=g('ftArrD'), t=g('ftArrT'), a=g('ftArrStn').toUpperCase(), dep=g('ftDepStn').toUpperCase();
@@ -2590,7 +2610,7 @@ async function ftlLoadPrev(f){
   if(!a){ alert('No earlier flight duty found in that roster.'); return; }
   a.src='previous month roster'; S.autoLast=a; S.prev='auto'; ftlRender();
 }
-function ftlHomeStandby(o, r, sb, short){
+function ftlHomeStandby(o, r, sb, short, ext){
   const g0=ftlGmt(sb.stn||'KUL',sb.ymd,sb.t), g=g0!=null?g0:o.startG, sW=ftlWall(sb.ymd,sb.t), sU=sW-g*36e5, standbyH=(r.startU-sU)/36e5;
   if(standbyH<0) return null;
   const rep=r, sbc=ftlCalc({...o,startWall:sW,startG:g});
@@ -2599,11 +2619,11 @@ function ftlHomeStandby(o, r, sb, short){
   else if(rep.limit && sbc.limit && rep.limitDec<sbc.limitDec){ rule='The reporting time falls in a more limiting time band'; L=rep; }
   else { rule='The standby start time determines the FDP limit'; L=sbc.limit?sbc:rep; }
   if(!L.limit) return {noLimit:true, standbyH, rule};
-  const maxFDP=L.limitDec, caseT=standbyH<6?'A':'B', allowed=caseT==='A'?standbyH+maxFDP:maxFDP+6;
+  const base=L.limitDec, maxFDP=ext!=null?ext:base, caseT=standbyH<6?'A':'B', allowed=caseT==='A'?standbyH+maxFDP:maxFDP+6;
   const mins=Math.round(allowed*60), endU=r.startU+r.dutyDec*36e5, total=(endU-sU)/36e5;
   const eta=ftlEta({startU:sU,plannedU:endU,endG:o.endG,startG:g},{hours:Math.floor(mins/60),minutes:mins%60});
   const exceedsMax=standbyH>12, exceedsAllowed=total>allowed+1e-9;
-  return {standbyH, caseT, maxFDP, allowed, eta, total, rule, sW, sU, exceedsMax, exceedsAllowed, status:(exceedsMax||exceedsAllowed)?'danger':eta.st};
+  return {standbyH, caseT, base, maxFDP, allowed, eta, total, rule, sW, sU, exceedsMax, exceedsAllowed, status:(exceedsMax||exceedsAllowed)?'danger':eta.st};
 }
 function ftlAccBlock(r,S,tech,col){
   let h='';
@@ -2624,15 +2644,18 @@ function ftlRender(){
   let h=`<div class="ft"><h3 style="margin:0 0 4px">${d.standbyOnly?'Standby check':'FTL check'}</h3><div class="swNote" style="margin:0 0 8px">${ymdToLabel(d.startYmd)} · ${sb&&!d.standbyOnly?sb.item+' ('+sb.type+' standby) → ':''}${legsTxt}</div>`;
   const inp=ftlInputs();
   if(inp.err){ h+=`<div style="color:var(--err)">${inp.err}</div><div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`; openSwapModal(h); return; }
-  const r=ftlCalc(inp.o); S.r=r; const rel=d.standbyOnly?null:ftlReliefFor(r);
-  const hs=(sb && sb.type==='home' && !d.standbyOnly) ? ftlHomeStandby(inp.o,r,sb,S.short) : null;
-  let effLimit=r.limit, effEta=r.eta, extra='';
+  const r=ftlCalc(inp.o); S.r=r; let rel=null, hs=null;
+  if(sb && sb.type==='home' && !d.standbyOnly){
+    hs=ftlHomeStandby(inp.o,r,sb,S.short);
+    if(hs && !hs.noLimit){ rel=ftlReliefFor(r,hs.base); if(rel&&rel.applicable&&rel.scheduledMaxFDP) hs=ftlHomeStandby(inp.o,r,sb,S.short,rel.scheduledMaxFDP); }
+  } else if(!d.standbyOnly) rel=ftlReliefFor(r);
+  const relOn=!!(rel && rel.applicable && rel.scheduledMaxFDP);
+  let effLimit=r.limit, effEta=r.eta, pic='';
   if(hs && !hs.noLimit){ effEta=hs.eta; effLimit=null; }
-  else if(rel && rel.applicable && rel.scheduledMaxFDP){
+  else if(relOn){
     const x=rel.scheduledMaxFDP, L={hours:Math.floor(x+1e-9),minutes:Math.round((x-Math.floor(x+1e-9))*60)}; effLimit=L; effEta=ftlEta(r,L);
-    extra=`<tr><td>With in-flight relief</td><td><b>${ftlHMs(L.hours,L.minutes)}</b> → latest arrival <b>${effEta.dest}</b> (${ftlGmtTxt(r.endG)}) · ${effEta.disp} <span style="color:${col(effEta.st)}">${effEta.txt}</span></td></tr>`
-      +(rel.permissibleMaxFDP?`<tr><td>With PIC discretion</td><td>up to ${ftlHM(rel.permissibleMaxFDP)}</td></tr>`:'');
   }
+  if(relOn && rel.permissibleMaxFDP) pic=`<tr><td>With PIC discretion</td><td>up to ${ftlHM(rel.permissibleMaxFDP)}</td></tr>`;
   S.effEnd = d.standbyOnly ? null : hs&&!hs.noLimit ? hs.eta.lastU : (effLimit ? r.startU+(effLimit.hours*60+effLimit.minutes)*6e4 : null);
   const dst=(stn,y,t,g)=>ftlIsDst(stn,y,t,g)?' summer time':'';
   if(d.standbyOnly){
@@ -2648,17 +2671,21 @@ function ftlRender(){
     else h+=`<tr><td>Report</td><td>${ftlFmt(r.startWall)} ${d.startStn} (${ftlGmtTxt(r.startG)}${dst(d.startStn,d.startYmd,d.startT,r.startG)})</td></tr>`;
     h+=`<tr><td>FDP end (last sector chocks-on)</td><td>${ftlFmt(inp.o.endWall)} ${d.endStn} (${ftlGmtTxt(r.endG)}${dst(d.endStn,d.endYmd,d.endT,r.endG)})${d.legs.length>d.ops.length?' · trailing PS excluded':''}</td></tr>
       <tr><td>Actual FDP</td><td><b>${ftlHMs(r.dutyH,r.dutyM)}</b></td></tr>`;
-    if(!hs) h+=`<tr><td>FDP limit</td><td>${r.limit?'<b>'+ftlHMs(r.limit.hours,r.limit.minutes)+'</b> <span style="color:'+col(r.ok?'ok':'danger')+'">'+(r.ok?'within limit':'exceeds limit')+'</span>':'—'}</td></tr>`;
+    if(!hs){
+      if(relOn && r.limit) h+=`<tr><td>Basic FDP limit</td><td>${ftlHMs(r.limit.hours,r.limit.minutes)} <span style="color:var(--dim)">(without in-flight relief)</span></td></tr>`;
+      const lim=effLimit, ok=lim ? r.dutyDec<=lim.hours+lim.minutes/60+1e-9 : false;
+      h+=`<tr><td>${relOn?'FDP limit with in-flight relief':'FDP limit'}</td><td>${lim?'<b>'+ftlHMs(lim.hours,lim.minutes)+'</b> <span style="color:'+col(ok?'ok':'danger')+'">'+(ok?'actual FDP is within the limit':'actual FDP exceeds the limit')+'</span>':'—'}</td></tr>`;
+    }
     h+=`<tr><td>Table</td><td>${r.ref} · ${tech?'tech':'cabin'} crew · ${r.sectors} sector${r.sectors>1?'s':''} counted</td></tr>${r.special?`<tr><td>Special condition</td><td>${r.special}</td></tr>`:''}`;
-    if(!hs && r.limit) h+=`<tr><td>Latest allowed arrival</td><td><b>${r.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${r.eta.origin} ${ftlGmtTxt(r.startG)} · ${r.eta.utc} UTC<br><span style="color:${col(r.eta.st)}">${r.eta.disp} – ${r.eta.txt}</span></td></tr>`;
-    h+=extra+`</table>`;
+    if(!hs && effLimit) h+=`<tr><td>Latest allowed arrival${relOn?' (with relief)':''}</td><td><b>${effEta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${effEta.origin} ${ftlGmtTxt(r.startG)} · ${effEta.utc} UTC<br><span style="color:${col(effEta.st)}">${effEta.disp} – ${effEta.txt}</span></td></tr>`;
+    h+=pic+`</table>`;
     if(sb && sb.type==='home'){
       h+=`<h4 style="margin:12px 0 4px">Home standby (${sb.item})</h4><label><input type="checkbox" ${S.short?'checked':''} onchange="ftlSet('short',this.checked)"> Called with 2 hours notice or less, between 22:00 and 08:00</label>`;
       if(hs && hs.noLimit) h+=`<div style="color:var(--err)">No FDP limit applies to this duty, so the standby calculation cannot be done.</div>`;
       else if(hs) h+=`<table><tr><td>Standby start</td><td>${ftlFmt(hs.sW)} · standby time <b>${ftlHM(hs.standbyH)}</b>${hs.exceedsMax?' <b style="color:var(--err)">exceeds 12h maximum standby</b>':''}</td></tr>
         <tr><td>Case</td><td><b>${hs.caseT}</b> – ${hs.caseT==='A'?'standby under 6 hours':'standby 6 hours or more'}</td></tr>
         <tr><td>FDP limit based on</td><td>${hs.rule}</td></tr>
-        <tr><td>Max FDP</td><td>${ftlHMs(Math.floor(hs.maxFDP+1e-9),Math.round((hs.maxFDP-Math.floor(hs.maxFDP+1e-9))*60))}</td></tr>
+        <tr><td>Max FDP</td><td>${ftlHM(hs.base)}${relOn?' <span style="color:var(--dim)">basic</span><br>with in-flight relief: <b>'+ftlHM(hs.maxFDP)+'</b>':''}</td></tr>
         <tr><td>Allowed total duty</td><td>${hs.caseT==='A'?'standby time + max FDP':'max FDP + 6h'} = <b>${ftlHM(hs.allowed)}</b></td></tr>
         <tr><td>Total duty (standby start to arrival)</td><td>${ftlHM(hs.total)} <span style="color:${col(hs.exceedsAllowed?'danger':'ok')}">${hs.exceedsAllowed?'exceeds allowed duty':'within allowed duty'}</span></td></tr>
         <tr><td>Latest allowed arrival</td><td><b>${hs.eta.dest}</b> at ${d.endStn} (${ftlGmtTxt(r.endG)})<br>${hs.eta.origin} ${ftlGmtTxt(hs.sU?ftlGmt(sb.stn||'KUL',sb.ymd,sb.t)||r.startG:r.startG)} · ${hs.eta.utc} UTC<br><span style="color:${col(hs.eta.st)}">${hs.eta.disp} – ${hs.eta.txt}</span></td></tr></table>`;
@@ -2667,16 +2694,16 @@ function ftlRender(){
   h+=ftlAccBlock(r,S,tech,col);
   if(!d.standbyOnly){
   const R=S.relief, chk=(p,v)=>`onchange="ftlSet('${p}',this.checked)" ${v?'checked':''}`, rad=(p,val,cur,t)=>`<label><input type="radio" name="${p}" ${cur===val?'checked':''} onchange="ftlSet('${p}','${val}')"> ${t}</label>`;
-  h+=`<h4 style="margin:12px 0 4px">In-flight relief (7.5.10 / 7.5.18)</h4><label><input type="checkbox" ${chk('relief.on',R.on)}> Augmented crew with in-flight rest is used</label>`;
+  h+=`<h4 style="margin:12px 0 4px">In-flight relief (7.5.10 / 7.5.18)</h4><label><input type="checkbox" ${chk('relief.on',R.on)}> Augmented crew with in-flight rest is used</label>${R.auto?'<div class="swNote" style="color:var(--accent);margin:0 0 4px">Ticked automatically: LHR/CDG on the A350 (crew bunk, rest of at least 3:00).</div>':''}`;
   if(R.on){
     if(tech) h+=`<div><label><input type="checkbox" ${chk('relief.four',R.four)}> 4-crew operation (7.5.18.1)</label></div>`;
     if(tech&&R.four) h+=`<div><label><input type="checkbox" ${chk('relief.bunk',R.bunk)}> Crew bunk available and operational</label></div><div><label><input type="checkbox" ${chk('relief.single4',R.single4)}> Single sector operation</label></div>`;
     else{
-      if(!tech) h+=`<div>${rad('relief.op','single',R.op,'Single sector')} ${rad('relief.op','multi',R.op,'Multi-sector')}</div>`;
-      h+=`<div>${rad('relief.rest','bunk',R.rest,'🛏️ Crew bunk')} ${rad('relief.rest','seat',R.rest,'💺 Reclining seat')}</div><div class="swNote">Total in-flight rest (HH:MM, at least 3:00)</div><input id="ftRest" value="${R.total}" placeholder="e.g. 04:00" style="max-width:130px" onchange="ftlSet('relief.total',this.value)">`;
+      if(!tech) h+=`<div class="ftopts">${rad('relief.op','single',R.op,'Single sector')} ${rad('relief.op','multi',R.op,'Multi-sector')}</div>`;
+      h+=`<div class="ftopts">${rad('relief.rest','bunk',R.rest,'🛏️ Crew bunk')} ${rad('relief.rest','seat',R.rest,'💺 Reclining seat')}</div><div class="swNote">Total in-flight rest (HH:MM, at least 3:00)</div><input id="ftRest" value="${R.total}" placeholder="e.g. 04:00" style="max-width:130px" onchange="ftlSet('relief.total',this.value)">`;
     }
     if(rel) h+=`<div class="swNote" style="margin-top:6px">${rel.noExtension?'<b style="color:var(--err)">'+(rel.reason||'')+'</b><br>':''}${rel.notes.join('<br>')}</div>`;
-  } else h+='<div class="swNote">LHR/CDG pilot duties are usually 4-crew – tick the box if relief applies.</div>';
+  } else h+='<div class="swNote">Tick the box if augmented crew with in-flight rest is used (LHR/CDG on the A350 is ticked automatically).</div>';
   h+=`<div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`;
   } else h+=`<div class="swRow"><button onclick="closeSwapModal()">Close</button></div></div>`;
   openSwapModal(h);
@@ -3591,7 +3618,7 @@ function extractFreeIntervals(entry){
   const homeBase = 'KUL';
   let lastStation = homeBase;
   for(const day of entry.days){
-    const rows = (day.rows||[]).filter(r=>r.item || r.depStn || r.arrStn);
+    const rows = (day.rows||[]).filter(r=>r.item || r.depStn || r.arrStn || r.dutyStart);
     if(!day.hasData || rows.length===0){
       out.push({date:day.date, startMin:0, endMin:1440, station:lastStation, type:'off'});
       continue;
